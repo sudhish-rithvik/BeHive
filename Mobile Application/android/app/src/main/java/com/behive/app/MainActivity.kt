@@ -96,7 +96,9 @@ fun BeHiveApp() {
     ) {
         Surface(
             color = BgCanvas,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
         ) {
             when (currentScreen) {
                 Screen.LOGIN -> LoginScreen(
@@ -122,6 +124,11 @@ fun BeHiveApp() {
                     onRename = { newName ->
                         dbHelper.updateHiveName("BEHIVE-001", newName)
                         hiveName = newName
+                    },
+                    onDelete = {
+                        dbHelper.setNodePaired("BEHIVE-001", false)
+                        hasAddedNode = false
+                        currentScreen = Screen.HOME
                     },
                     onBack = { currentScreen = Screen.HOME },
                     onOpenHistory = { currentScreen = Screen.DATA_HISTORY }
@@ -311,7 +318,7 @@ private fun LoginScreen(onLoginSuccess: () -> Unit) {
             text = if (CloudConfig.isConfigured) {
                 "Secure cloud connection: ${CloudConfig.effectiveUrl}"
             } else {
-                "Demo Mode — Local SQLite (add HTTPS API URL and key to use cloud)"
+                "Demo Mode — Local Data Archive (add HTTPS API URL and key to use cloud)"
             },
             fontSize = 12.sp,
             color = TextSecondary,
@@ -466,7 +473,7 @@ private fun HomeScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "BEHIVE-001 • LoRa 868MHz • " + if (CloudConfig.isConfigured) "Secure Cloud" else "Local SQLite",
+                                text = "BEHIVE-001 • LoRa 868MHz • " + if (CloudConfig.isConfigured) "Secure Cloud" else "Active Archive",
                                 fontSize = 12.sp,
                                 color = TextSecondary,
                                 modifier = Modifier.padding(top = 2.dp)
@@ -502,7 +509,7 @@ private fun HomeScreen(
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "BeHive SQLite v1.0 • IEEE HART HardwAIre Phase 2",
+                    text = "BeHive v1.0 • IEEE HART HardwAIre Phase 2",
                     fontSize = 12.sp,
                     color = TextTertiary
                 )
@@ -545,7 +552,7 @@ private fun DiscoverScreen(onBack: () -> Unit, onNodeAdded: () -> Unit) {
             text = if (isScanning)
                 "Scanning 868 MHz LoRa channels & local RF gateway…"
             else
-                "Select the node to pair with your local SQLite database.",
+                "Select the node to pair with your BeHive wireless network.",
             fontSize = 14.sp,
             color = TextSecondary,
             modifier = Modifier.padding(top = 6.dp, bottom = 28.dp)
@@ -643,15 +650,20 @@ private fun HiveDetailScreen(
     hiveName: String,
     dbHelper: BeHiveDatabaseHelper,
     onRename: (String) -> Unit,
+    onDelete: () -> Unit,
     onBack: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf(hiveName) }
     var selectedTimeRange by remember { mutableStateOf("24 Hours") }
     var selectedEnvTab by remember { mutableStateOf("Temperature") }
     var selectedEventFilter by remember { mutableStateOf("All") }
     var systemInfoExpanded by remember { mutableStateOf(false) }
+
+    // Dynamic readings for the selected time range
+    var chartReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
 
     // Alert Acknowledgment Modal state
     var acknowledgingEventId by remember { mutableStateOf<String?>(null) }
@@ -664,6 +676,7 @@ private fun HiveDetailScreen(
     val envTabs = listOf("Temperature", "Humidity", "Environment")
     val eventFilters = listOf("All", "Normal", "Warning", "Critical")
 
+    // Fetch alerts
     LaunchedEffect(selectedEventFilter, alertRefreshTrigger) {
         alertEvents = try {
             if (CloudConfig.isConfigured) {
@@ -673,6 +686,20 @@ private fun HiveDetailScreen(
             }
         } catch (_: Exception) {
             dbHelper.getAlertEvents(selectedEventFilter)
+        }
+    }
+
+    // Fetch telemetry readings whenever the selected time range tab changes
+    LaunchedEffect(selectedTimeRange) {
+        val compactRange = compactTimeRange(selectedTimeRange)
+        chartReadings = try {
+            if (CloudConfig.isConfigured) {
+                BeHiveCloudClient.fetchTelemetry(timeRange = compactRange)
+            } else {
+                dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+            }
+        } catch (_: Exception) {
+            dbHelper.getAllReadings(timeRange = compactRange.uppercase())
         }
     }
 
@@ -722,14 +749,27 @@ private fun HiveDetailScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable {
-                                            renameDraft = hiveName
-                                            showRenameDialog = true
+                                             renameDraft = hiveName
+                                             showRenameDialog = true
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Delete",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = AppleRed,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                             showDeleteDialog = true
                                         }
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                             Text(
-                                text = "Hive ID: BEHIVE-001 • " + if (CloudConfig.isConfigured) "Secure Cloud Archive" else "Local SQLite Archive",
+                                text = "Hive ID: BEHIVE-001 • " + if (CloudConfig.isConfigured) "Cloud Database" else "Data Collection Archive",
                                 fontSize = 12.sp,
                                 color = TextSecondary,
                                 modifier = Modifier.padding(top = 2.dp)
@@ -871,21 +911,29 @@ private fun HiveDetailScreen(
                     Spacer(Modifier.height(14.dp))
 
                     // Clean Minimalist Apple Canvas Graph
-                    AppleTempCanvas(timeRange = selectedTimeRange)
+                    AppleTempCanvas(readings = chartReadings)
 
                     Spacer(Modifier.height(16.dp))
                     HorizontalDivider(color = BorderHairline, thickness = 0.8.dp)
                     Spacer(Modifier.height(12.dp))
 
                     // Summary Row: Min, Avg, Max, Events
+                    val temps = chartReadings.mapNotNull { it.broodTemp.toDoubleOrNull() }
+                    val minStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.minOrNull()) else "32.8°C"
+                    val avgStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.average()) else "34.5°C"
+                    val maxStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.maxOrNull()) else "36.1°C"
+                    val critCount = chartReadings.count { it.status == "Critical" }
+                    val warnCount = chartReadings.count { it.status == "Warning" }
+                    val eventsStr = if (chartReadings.isNotEmpty()) "$critCount Crit • $warnCount Warn" else "1 Crit • 3 Warn"
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatColumn("32.8°C", "Minimum")
-                        StatColumn("34.5°C", "Average")
-                        StatColumn("36.1°C", "Maximum")
-                        StatColumn("1 Crit • 3 Warn", "Events")
+                        StatColumn(minStr, "Minimum")
+                        StatColumn(avgStr, "Average")
+                        StatColumn(maxStr, "Maximum")
+                        StatColumn(eventsStr, "Events")
                     }
                 }
             }
@@ -899,7 +947,7 @@ private fun HiveDetailScreen(
         item {
             AppleSectionHeader(
                 title = "Historical Data Collection",
-                subtitle = "Access all stored readings from SQLite"
+                subtitle = "Access all stored readings from Data Collection History"
             )
 
             Card(
@@ -957,7 +1005,7 @@ private fun HiveDetailScreen(
                         border = BorderStroke(1.dp, BorderHairline)
                     ) {
                         Text(
-                            text = "Open SQLite Data History Table →",
+                            text = "Open Data History Table →",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1123,7 +1171,6 @@ private fun HiveDetailScreen(
                     ) {
                         StatColumn("1.2°C", "Avg Daily Range")
                         StatColumn("Good", "Thermal Stability", accent = AppleGreen)
-                        StatColumn("0.1°C", "DS18B20 Resolution")
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -1177,7 +1224,7 @@ private fun HiveDetailScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     if (alertEvents.isEmpty()) {
                         Text(
-                            text = "No $selectedEventFilter events recorded in SQLite.",
+                            text = "No $selectedEventFilter events recorded.",
                             fontSize = 13.sp,
                             color = TextSecondary,
                             modifier = Modifier.padding(vertical = 12.dp)
@@ -1227,32 +1274,10 @@ private fun HiveDetailScreen(
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
-                    title = "Ambient Temp",
-                    value = "30.2°C",
-                    sub = "Exterior sensor",
-                    accent = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MetricCard(
-                    title = "Gas Resistance",
-                    value = "42.1 kΩ",
-                    sub = "Normal air quality",
-                    accent = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    title = "Pressure",
-                    value = "1012.8 hPa",
-                    sub = "Barometric",
-                    accent = TextPrimary,
+                    title = "Hive Air Quality",
+                    value = "Normal",
+                    sub = "BME688 sensor",
+                    accent = AppleGreen,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1318,8 +1343,6 @@ private fun HiveDetailScreen(
                     Spacer(Modifier.height(14.dp))
 
                     AppleInsightRow("Operating Status", "Normal (RTC Deep Sleep)", AppleGreen)
-                    AppleInsightRow("Estimated Life", "18.4 Months (Li-SOCl2 Profile)", TextPrimary)
-                    AppleInsightRow("Solar Harvester", "Active (Trickle 0.8 mA)", AppleBlue)
                     AppleInsightRow("Last Updated", "2 min ago", TextSecondary)
                 }
             }
@@ -1348,7 +1371,7 @@ private fun HiveDetailScreen(
                     AppleInsightRow("Last Packet", "2 minutes ago (0xBE v1)", TextPrimary)
                     AppleInsightRow("Signal Strength", "-82 dBm (Good)", TextPrimary)
                     AppleInsightRow("Signal Quality", "SNR +9.2 dB", TextPrimary)
-                    AppleInsightRow("Gateway Reader", "Online (RPi Zero 2 W)", AppleGreen)
+                    AppleInsightRow("Gateway", "Online", AppleGreen)
                     AppleInsightRow("Packet Delivery Ratio", "98.6% (1000 Packets)", TextPrimary)
                 }
             }
@@ -1399,12 +1422,36 @@ private fun HiveDetailScreen(
                         AppleInsightRow("Firmware Version", "v1.0.0 (ESP32-C3)", TextPrimary)
                         AppleInsightRow("AI Model", "BeHive AI v1.0 (TinyML INT8)", TextPrimary)
                         AppleInsightRow("Model Footprint", "24-8-3-8-24 Autoencoder (3.4 KB)", TextSecondary)
-                        AppleInsightRow("Gateway Status", "Online (Local SQLite WAL)", AppleGreen)
+                        AppleInsightRow("Gateway Status", "Online (Active Sync)", AppleGreen)
                         AppleInsightRow("Last Boot", "Sep 3, 2026", TextSecondary)
                         AppleInsightRow("Uptime", "48 Hours 24 Mins", TextSecondary)
                         AppleInsightRow("IEEE Challenge", "HART HardwAIre Phase 2", TextPrimary)
                     }
                 }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Delete Hive Action Button
+            Button(
+                onClick = { showDeleteDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppleRed.copy(alpha = 0.08f),
+                    contentColor = AppleRed
+                ),
+                border = BorderStroke(1.dp, AppleRed.copy(alpha = 0.25f)),
+                elevation = ButtonDefaults.buttonElevation(0.dp)
+            ) {
+                Text(
+                    text = "Delete / Unpair Hive",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppleRed
+                )
             }
 
             Spacer(Modifier.height(36.dp))
@@ -1430,7 +1477,7 @@ private fun HiveDetailScreen(
             text = {
                 Column {
                     Text(
-                        text = "Enter a friendly identifier for this BeHive node (stored in SQLite):",
+                        text = "Enter a friendly identifier for this BeHive node:",
                         fontSize = 13.sp,
                         color = TextSecondary,
                         modifier = Modifier.padding(bottom = 12.dp)
@@ -1458,6 +1505,47 @@ private fun HiveDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    // ======================================================================
+    // MODAL: DELETE HIVE CONFIRMATION DIALOG (Apple Style)
+    // ======================================================================
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = "Delete Hive?",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppleRed
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to unpair $hiveName (BEHIVE-001)? You can rediscover and re-add this node at any time.",
+                    fontSize = 14.sp,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Delete Hive", fontWeight = FontWeight.Bold, color = AppleRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
@@ -1529,7 +1617,7 @@ private fun HiveDetailScreen(
 }
 
 /* ==========================================================================
-   SCREEN 5: DEDICATED DATA HISTORY (Section 4 with SQLite Search & Filters)
+   SCREEN 5: DEDICATED DATA HISTORY (Section 4 with Search & Filters)
    ========================================================================== */
 
 @Composable
@@ -1598,7 +1686,7 @@ private fun DataHistoryScreen(
                 text = if (usingCloud) {
                     "$hiveName • BEHIVE-001 • Supabase cloud archive"
                 } else {
-                    "$hiveName • BEHIVE-001 • SQLite Database Archive"
+                    "$hiveName • BEHIVE-001 • Local Data Collection Archive"
                 },
                 fontSize = 13.sp,
                 color = TextSecondary,
@@ -1683,7 +1771,7 @@ private fun DataHistoryScreen(
             }
         }
 
-        // History Table Rows from SQLite
+        // History Table Rows
         items(readingsFromDb) { reading ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1751,7 +1839,7 @@ private fun DataHistoryScreen(
             ) {
                 Text(
                     if (usingCloud) "Export Verified CSV Dataset (From Supabase)"
-                    else "Export Verified CSV Dataset (From SQLite)",
+                    else "Export Verified CSV Dataset",
                     fontSize = 13.sp,
                     color = TextPrimary
                 )
@@ -1779,26 +1867,28 @@ private fun AppleNavBar(title: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .defaultMinSize(minWidth = 56.dp, minHeight = 44.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onBack)
-                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "‹",
-                fontSize = 28.sp,
+                fontSize = 32.sp,
                 fontWeight = FontWeight.Light,
                 color = AppleBlue
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Normal,
                 color = AppleBlue
             )
         }
@@ -1813,7 +1903,7 @@ private fun AppleNavBar(title: String, onBack: () -> Unit) {
         )
 
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.width(48.dp)) // Optical balance
+        Spacer(Modifier.width(56.dp)) // Optical balance matching back button
     }
 }
 
@@ -2008,7 +2098,7 @@ private fun AppleEventItem(event: AlertEvent, onAcknowledge: () -> Unit) {
    ========================================================================== */
 
 @Composable
-private fun AppleTempCanvas(timeRange: String) {
+private fun AppleTempCanvas(readings: List<HistoricalReading>) {
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -2040,14 +2130,23 @@ private fun AppleTempCanvas(timeRange: String) {
             strokeWidth = 1f
         )
 
-        // Brood temperature data points (normalized between 32°C and 36.5°C)
-        val points = listOf(0.48f, 0.45f, 0.52f, 0.49f, 0.50f, 0.53f, 0.38f, 0.49f, 0.51f, 0.50f)
+        // Parse readings in chronological order (oldest -> newest)
+        val chronList = readings.reversed()
+        val temps = chronList.mapNotNull { it.broodTemp.toDoubleOrNull() }
+        val effectiveTemps = if (temps.isNotEmpty()) temps else listOf(34.2, 34.5, 34.8, 34.6, 34.7, 34.9, 33.8, 34.6, 34.8, 34.7)
+
+        // Normalize between min 31.0°C and max 37.0°C
+        val minT = 31.0
+        val maxT = 37.0
+        val points = effectiveTemps.map { t ->
+            ((t - minT) / (maxT - minT)).toFloat().coerceIn(0.05f, 0.95f)
+        }
 
         val path = Path()
         val fillPath = Path()
 
         points.forEachIndexed { index, normVal ->
-            val x = w * (index.toFloat() / (points.size - 1))
+            val x = if (points.size > 1) w * (index.toFloat() / (points.size - 1)) else w / 2f
             val y = h * (1f - normVal)
 
             if (index == 0) {
@@ -2079,16 +2178,31 @@ private fun AppleTempCanvas(timeRange: String) {
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // Event points (e.g. Warning event at index 6)
+        // Event points
         points.forEachIndexed { index, normVal ->
-            val x = w * (index.toFloat() / (points.size - 1))
+            val x = if (points.size > 1) w * (index.toFloat() / (points.size - 1)) else w / 2f
             val y = h * (1f - normVal)
 
-            val ptColor = if (index == 6) AppleAmber else CardBg
-            val borderColor = if (index == 6) AppleAmber else AppleGreen
+            val reading = chronList.getOrNull(index)
+            val isWarning = reading?.status == "Warning"
+            val isCritical = reading?.status == "Critical"
 
-            drawCircle(borderColor, radius = 5.dp.toPx(), center = Offset(x, y))
-            drawCircle(ptColor, radius = 3.dp.toPx(), center = Offset(x, y))
+            val ptColor = when {
+                isCritical -> AppleRed
+                isWarning -> AppleAmber
+                else -> CardBg
+            }
+            val borderColor = when {
+                isCritical -> AppleRed
+                isWarning -> AppleAmber
+                else -> AppleGreen
+            }
+
+            // Draw dot if list is small or if it's an anomaly/first/last point
+            if (points.size <= 24 || isCritical || isWarning || index == 0 || index == points.lastIndex) {
+                drawCircle(borderColor, radius = 5.dp.toPx(), center = Offset(x, y))
+                drawCircle(ptColor, radius = 3.dp.toPx(), center = Offset(x, y))
+            }
         }
     }
 }

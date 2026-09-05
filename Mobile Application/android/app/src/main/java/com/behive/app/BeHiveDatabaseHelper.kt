@@ -185,7 +185,7 @@ class BeHiveDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
             "Firmware Version" to "1.0.0 (ESP32-C3)",
             "AI Model" to "BeHive AI v1.0 (TinyML INT8)",
             "Model Architecture" to "24-8-3-8-24 Autoencoder (3.4 KB)",
-            "Gateway Status" to "Online (Local SQLite WAL)",
+            "Gateway Status" to "Online (Active Sync)",
             "Last Boot" to "Sep 3, 2026",
             "Uptime" to "48 Hours 24 Mins",
             "IEEE Challenge" to "HART HardwAIre Phase 2"
