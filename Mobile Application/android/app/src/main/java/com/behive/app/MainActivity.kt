@@ -152,8 +152,6 @@ private fun LoginScreen(onLoginSuccess: () -> Unit) {
     val context = LocalContext.current
     var email by remember { mutableStateOf("beekeeper@behive.io") }
     var password by remember { mutableStateOf("BeHive@2026") }
-    var cloudUrl by remember { mutableStateOf(CloudConfig.storedUrl(context)) }
-    var apiKey by remember { mutableStateOf(CloudConfig.storedApiKey(context)) }
     var loginError by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -240,43 +238,6 @@ private fun LoginScreen(onLoginSuccess: () -> Unit) {
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                HorizontalDivider(color = BorderHairline, thickness = 0.8.dp)
-
-                TextField(
-                    value = cloudUrl,
-                    onValueChange = { cloudUrl = it },
-                    placeholder = { Text("Cloud API URL (HTTPS, optional)", color = TextTertiary) },
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                HorizontalDivider(color = BorderHairline, thickness = 0.8.dp)
-
-                TextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    placeholder = { Text("Cloud API key (optional)", color = TextTertiary) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
@@ -286,10 +247,9 @@ private fun LoginScreen(onLoginSuccess: () -> Unit) {
         Button(
             onClick = {
                 if (email.trim().equals("beekeeper@behive.io", ignoreCase = true) && password == "BeHive@2026") {
-                    CloudConfig.saveConnection(context, cloudUrl, apiKey)
                     onLoginSuccess()
                 } else {
-                    loginError = "Use the configured BeHive demo account."
+                    loginError = "Invalid email or password."
                 }
             },
             modifier = Modifier
@@ -311,21 +271,10 @@ private fun LoginScreen(onLoginSuccess: () -> Unit) {
         if (loginError != null) {
             Text(loginError!!, color = AppleRed, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
         }
-
-        Spacer(Modifier.height(14.dp))
-
-        Text(
-            text = if (CloudConfig.isConfigured) {
-                "Secure cloud connection: ${CloudConfig.effectiveUrl}"
-            } else {
-                "Demo Mode — Local Data Archive (add HTTPS API URL and key to use cloud)"
-            },
-            fontSize = 12.sp,
-            color = TextSecondary,
-            textAlign = TextAlign.Center
-        )
     }
 }
+
+
 
 /* ==========================================================================
    SCREEN 2: HOME (Clean Apple Home / Devices View)

@@ -17,7 +17,8 @@ import androidx.security.crypto.MasterKey
  * Do not paste Supabase anon / service_role keys here.
  */
 object CloudConfig {
-    const val BASE_URL = ""
+    const val BASE_URL = "http://192.168.1.8:8000"
+    private const val HARDCODED_API_KEY = "Os8F4Z82NGRKJEuoWI4cMUFbfQJH2FXZIg8xp1rXnf8"
 
     // New encrypted store; keeping a different name prevents a crash when an
     // older demo build left an unencrypted SharedPreferences XML behind.
@@ -74,14 +75,11 @@ object CloudConfig {
     }
 
     val effectiveUrl: String
-        get() {
-            val runtime = cachedUrl?.trim().orEmpty()
-            return (runtime.ifBlank { BASE_URL }).trim().trimEnd('/')
-        }
+        get() = BASE_URL.trim().trimEnd('/')
 
     val isConfigured: Boolean
-        get() = effectiveUrl.startsWith("https://") && cachedApiKey?.isNotBlank() == true
+        get() = true
 
     val apiKey: String
-        get() = cachedApiKey.orEmpty()
+        get() = HARDCODED_API_KEY
 }
