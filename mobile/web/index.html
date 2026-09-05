@@ -1,0 +1,2010 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BeHive • Intelligent Thermal Diagnostics (IEEE HART Phase 2)</title>
+  <style>
+    /* ==========================================================================
+       APPLE MINIMALIST WHITE DESIGN SYSTEM
+       Reference: Apple Health / Apple Home / iOS Human Interface Guidelines
+       ========================================================================== */
+    :root {
+      --bg-system: #F2F2F7;
+      --bg-device: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-grouped: #F7F8FA;
+      --bg-segmented: #EBECEF;
+      --bg-segmented-active: #FFFFFF;
+      --border-hairline: #E5E5EA;
+      --border-subtle: #F0F0F2;
+
+      --text-primary: #1C1C1E;
+      --text-secondary: #8E8E93;
+      --text-tertiary: #AEB2B8;
+
+      /* Apple System Colors */
+      --apple-green: #34C759;
+      --apple-green-bg: rgba(52, 199, 89, 0.12);
+      --apple-amber: #FF9500;
+      --apple-amber-bg: rgba(255, 149, 0, 0.12);
+      --apple-red: #FF3B30;
+      --apple-red-bg: rgba(255, 59, 48, 0.12);
+      --apple-blue: #007AFF;
+      --apple-blue-bg: rgba(0, 122, 255, 0.10);
+      --apple-gray: #8E8E93;
+
+      --radius-large: 20px;
+      --radius-medium: 14px;
+      --radius-small: 10px;
+      --shadow-subtle: 0 4px 20px rgba(0, 0, 0, 0.04);
+      --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.08);
+
+      --font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background-color: var(--bg-system);
+      font-family: var(--font-family);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 10px;
+    }
+
+    /* Container for Demo Frame / Mobile Device */
+    .simulator-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .demo-top-bar {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding: 0 8px;
+    }
+
+    .demo-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: #FFFFFF;
+      padding: 6px 12px;
+      border-radius: 20px;
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    }
+
+    .demo-controls {
+      display: flex;
+      gap: 8px;
+    }
+
+    .demo-btn {
+      background: #FFFFFF;
+      border: 1px solid var(--border-hairline);
+      color: var(--apple-blue);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 20px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .demo-btn:hover {
+      background: var(--bg-grouped);
+    }
+
+    /* Apple Mobile Device Enclosure */
+    .device-frame {
+      width: 100%;
+      height: 870px;
+      background: var(--bg-grouped);
+      border-radius: 46px;
+      border: 9px solid #1C1C1E;
+      box-shadow: var(--shadow-float), 0 0 0 1px rgba(0,0,0,0.1);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* iPhone / Android Dynamic Island / Notch */
+    .device-notch {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 116px;
+      height: 28px;
+      background: #1C1C1E;
+      border-radius: 20px;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+    }
+
+    .notch-camera {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #0D0D0E;
+    }
+
+    .notch-sensor {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #182232;
+    }
+
+    /* Device Status Bar */
+    .status-bar {
+      height: 44px;
+      padding: 10px 24px 0 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      z-index: 90;
+      background: transparent;
+      user-select: none;
+    }
+
+    .status-bar-icons {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+    }
+
+    /* Screen Views Container */
+    .screen-viewport {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-grouped);
+      scroll-behavior: smooth;
+    }
+
+    /* Custom Apple Minimalist Scrollbar */
+    .screen-viewport::-webkit-scrollbar {
+      width: 4px;
+    }
+    .screen-viewport::-webkit-scrollbar-thumb {
+      background: rgba(0,0,0,0.15);
+      border-radius: 4px;
+    }
+
+    /* App Screens */
+    .app-screen {
+      display: none;
+      flex-direction: column;
+      min-height: 100%;
+      padding: 12px 18px 28px 18px;
+      animation: fadeIn 0.22s ease-out;
+    }
+
+    .app-screen.active {
+      display: flex;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Navigation Bar */
+    .apple-navbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 0 14px 0;
+    }
+
+    .nav-back-btn {
+      background: none;
+      border: none;
+      color: var(--apple-blue);
+      font-size: 16px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      cursor: pointer;
+      padding: 4px 0;
+    }
+
+    .nav-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .nav-spacer {
+      width: 50px;
+    }
+
+    /* Apple Clean Cards */
+    .apple-card {
+      background: var(--bg-card);
+      border-radius: var(--radius-large);
+      border: 1px solid var(--border-hairline);
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow-subtle);
+    }
+
+    .apple-card-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      color: var(--text-primary);
+    }
+
+    .apple-card-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Status Badges */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .status-badge.normal {
+      background: var(--apple-green-bg);
+      color: var(--apple-green);
+    }
+
+    .status-badge.warning {
+      background: var(--apple-amber-bg);
+      color: var(--apple-amber);
+    }
+
+    .status-badge.critical {
+      background: var(--apple-red-bg);
+      color: var(--apple-red);
+    }
+
+    .status-badge.offline {
+      background: rgba(142, 142, 147, 0.12);
+      color: var(--apple-gray);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Segmented Controls (Apple iOS Style) */
+    .segmented-control {
+      display: flex;
+      background: var(--bg-segmented);
+      padding: 3px;
+      border-radius: 12px;
+      gap: 3px;
+      margin-bottom: 14px;
+    }
+
+    .segment-item {
+      flex: 1;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 6px 4px;
+      border-radius: 9px;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+    }
+
+    .segment-item.active {
+      background: var(--bg-segmented-active);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    }
+
+    /* Primary Stats Grid (4 Cards) */
+    .stats-grid-2x2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-medium);
+      padding: 14px;
+      box-shadow: var(--shadow-subtle);
+    }
+
+    .stat-card-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .stat-card-value {
+      font-size: 23px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin: 4px 0 2px 0;
+      letter-spacing: -0.5px;
+    }
+
+    .stat-card-sub {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Apple Section Title */
+    .section-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: -0.4px;
+      margin: 10px 0 2px 0;
+    }
+
+    .section-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+    }
+
+    /* Canvas Charts */
+    .chart-container {
+      width: 100%;
+      height: 145px;
+      position: relative;
+      margin: 10px 0;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Inset Metric List */
+    .inset-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      font-size: 13px;
+    }
+
+    .inset-row:not(:last-child) {
+      border-bottom: 0.8px solid var(--border-hairline);
+    }
+
+    .inset-label {
+      color: var(--text-secondary);
+    }
+
+    .inset-value {
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* Buttons */
+    .apple-btn-primary {
+      background: var(--text-primary);
+      color: #FFFFFF;
+      border: none;
+      border-radius: var(--radius-medium);
+      height: 48px;
+      font-size: 15px;
+      font-weight: 600;
+      width: 100%;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .apple-btn-primary:active {
+      opacity: 0.85;
+    }
+
+    .apple-btn-outline {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-medium);
+      height: 44px;
+      font-size: 13px;
+      font-weight: 600;
+      width: 100%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 10px;
+    }
+
+    .apple-btn-outline:hover {
+      background: var(--bg-grouped);
+    }
+
+    /* Table for Data History */
+    .history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+
+    .history-table th {
+      text-align: left;
+      color: var(--text-secondary);
+      font-weight: 600;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .history-table td {
+      padding: 10px 6px;
+      border-bottom: 0.6px solid var(--border-hairline);
+      color: var(--text-primary);
+    }
+
+    /* Modals / Dialogs */
+    .modal-backdrop {
+      display: none;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(4px);
+      z-index: 200;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    .modal-sheet {
+      background: #FFFFFF;
+      border-radius: 22px;
+      width: 100%;
+      max-width: 340px;
+      padding: 22px;
+      box-shadow: var(--shadow-float);
+      animation: popIn 0.2s ease-out;
+    }
+
+    @keyframes popIn {
+      from { transform: scale(0.93); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .modal-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+    }
+
+    .modal-desc {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    .modal-input {
+      width: 100%;
+      height: 42px;
+      border-radius: 10px;
+      border: 1px solid var(--border-hairline);
+      padding: 0 12px;
+      font-size: 14px;
+      outline: none;
+      margin-bottom: 18px;
+      font-family: inherit;
+    }
+
+    .modal-input:focus {
+      border-color: var(--apple-blue);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    .modal-btn-cancel {
+      background: none;
+      border: none;
+      font-size: 15px;
+      color: var(--text-secondary);
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+
+    .modal-btn-save {
+      background: var(--apple-blue);
+      color: #FFFFFF;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 8px 18px;
+      cursor: pointer;
+    }
+
+    /* Radar Scanning Animation */
+    .radar-container {
+      position: relative;
+      width: 130px;
+      height: 130px;
+      margin: 24px auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .radar-circle {
+      position: absolute;
+      border: 1.5px solid rgba(0, 122, 255, 0.25);
+      border-radius: 50%;
+      animation: radarPulse 2s infinite cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .radar-circle:nth-child(1) { width: 40px; height: 40px; }
+    .radar-circle:nth-child(2) { width: 80px; height: 80px; animation-delay: 0.5s; }
+    .radar-circle:nth-child(3) { width: 120px; height: 120px; animation-delay: 1.0s; }
+
+    @keyframes radarPulse {
+      0% { transform: scale(0.6); opacity: 0.8; }
+      100% { transform: scale(1.3); opacity: 0; }
+    }
+
+    .radar-center-icon {
+      font-size: 28px;
+      color: var(--text-primary);
+      z-index: 2;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="simulator-wrapper">
+    <!-- Simulator Top Controls -->
+    <div class="demo-top-bar">
+      <div class="demo-badge">
+        <span>⬡</span>
+        <span>IEEE HART Phase 2 • BeHive</span>
+        <span id="cloud-status-dot" style="width:7px;height:7px;border-radius:50%;background:#AEB2B8;"></span>
+        <span id="cloud-status-label" style="cursor:pointer;" title="Click to paste FastAPI URL">Local demo data</span>
+      </div>
+      <div class="demo-controls">
+        <button class="demo-btn" onclick="toggleAnomalyDemo()" id="btn-toggle-anomaly">Simulate Anomaly</button>
+        <button class="demo-btn" onclick="resetDemoFlow()">Reset App</button>
+      </div>
+    </div>
+
+    <!-- Phone Enclosure -->
+    <div class="device-frame">
+      <!-- Dynamic Island -->
+      <div class="device-notch">
+        <div class="notch-sensor"></div>
+        <div class="notch-camera"></div>
+      </div>
+
+      <!-- Status Bar -->
+      <div class="status-bar">
+        <span id="current-time">14:32</span>
+        <div class="status-bar-icons">
+          <span>5G</span>
+          <span>LoRa</span>
+          <span>🔋 87%</span>
+        </div>
+      </div>
+
+      <!-- Viewport -->
+      <div class="screen-viewport">
+
+        <!-- ================================================================
+             SCREEN 1: LOGIN (Apple Minimalist Style)
+             ================================================================ -->
+        <div class="app-screen active" id="screen-login">
+          <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px 8px;">
+            <div style="width: 70px; height: 70px; border-radius: 20px; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 36px; margin-bottom: 24px; box-shadow: var(--shadow-subtle);">
+              ⬡
+            </div>
+            <h1 style="font-size: 30px; font-weight: 800; letter-spacing: -0.6px; margin-bottom: 6px;">BeHive</h1>
+            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 34px;">Intelligent Thermal Diagnostics • IEEE Phase 2</p>
+
+            <div style="width: 100%; background: #FFFFFF; border-radius: 16px; border: 1px solid var(--border-hairline); overflow: hidden; margin-bottom: 20px; box-shadow: var(--shadow-subtle);">
+              <input type="text" value="beekeeper@behive.io" readonly style="width: 100%; padding: 14px 16px; border: none; border-bottom: 0.8px solid var(--border-hairline); font-size: 15px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Email" />
+              <input type="password" value="BeHive@2026" readonly style="width: 100%; padding: 14px 16px; border: none; font-size: 15px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Password" />
+            </div>
+
+            <button class="apple-btn-primary" onclick="showScreen('screen-home')">
+              Sign In
+            </button>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-top: 14px;">Demo mode — instant access ready</p>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SCREEN 2: HOME (Clean Apple Home Device List)
+             ================================================================ -->
+        <div class="app-screen" id="screen-home">
+          <!-- Header -->
+          <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 10px 0 18px 0;">
+            <div>
+              <h1 style="font-size: 30px; font-weight: 800; letter-spacing: -0.6px;">BeHive</h1>
+              <p style="font-size: 13px; color: var(--text-secondary);" id="home-subtitle">No Nodes Connected</p>
+            </div>
+            <div style="width: 38px; height: 38px; border-radius: 50%; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;">
+              BH
+            </div>
+          </div>
+
+          <!-- Empty State (Shown initially) -->
+          <div id="home-empty-state" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 50px 14px; text-align: center;">
+            <div style="width: 90px; height: 90px; border-radius: 26px; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 44px; color: var(--text-secondary); margin-bottom: 20px; box-shadow: var(--shadow-subtle);">
+              ⬡
+            </div>
+            <h2 style="font-size: 20px; font-weight: 700; margin-bottom: 6px;">No Hives Added</h2>
+            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.4; margin-bottom: 24px; max-width: 270px;">
+              Add a nearby BeHive wireless sensor node to monitor brood temperature & AI anomaly state.
+            </p>
+            <button class="apple-btn-primary" style="max-width: 230px;" onclick="showScreen('screen-discover')">
+              + Add BeHive Node
+            </button>
+          </div>
+
+          <!-- Added Hive Card (Shown after discovery) -->
+          <div id="home-hive-list" style="display: none;">
+            <p style="font-size: 11px; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 8px;">Monitored Hives</p>
+
+            <div class="apple-card" style="cursor: pointer; transition: transform 0.15s ease;" onclick="showScreen('screen-detail')">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px;">
+                <div>
+                  <h3 style="font-size: 20px; font-weight: 700;" id="home-card-hive-name">Main Hive</h3>
+                  <p style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">BEHIVE-001 • LoRa 868MHz • Just now</p>
+                </div>
+                <div class="status-badge normal" id="home-badge">
+                  <span class="status-dot"></span>
+                  <span id="home-badge-text">Normal</span>
+                </div>
+              </div>
+
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; border-top: 0.8px solid var(--border-hairline); padding-top: 14px;">
+                <div>
+                  <div style="font-size: 17px; font-weight: 700;" id="home-val-temp">34.7°C</div>
+                  <div style="font-size: 10px; color: var(--text-secondary);">Brood</div>
+                </div>
+                <div>
+                  <div style="font-size: 17px; font-weight: 700;" id="home-val-ai">0.12</div>
+                  <div style="font-size: 10px; color: var(--text-secondary);">AI Score</div>
+                </div>
+                <div>
+                  <div style="font-size: 17px; font-weight: 700;">87%</div>
+                  <div style="font-size: 10px; color: var(--text-secondary);">Battery</div>
+                </div>
+                <div>
+                  <div style="font-size: 17px; font-weight: 700;">-82</div>
+                  <div style="font-size: 10px; color: var(--text-secondary);">dBm</div>
+                </div>
+              </div>
+            </div>
+
+            <div style="text-align: center; margin-top: 30px; font-size: 12px; color: var(--text-tertiary);">
+              BeHive v1.0 • IEEE HART HardwAIre Phase 2
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SCREEN 3: DISCOVERY (Scanning Nearby Network - 1 Node Demo)
+             ================================================================ -->
+        <div class="app-screen" id="screen-discover">
+          <div class="apple-navbar">
+            <button class="nav-back-btn" onclick="showScreen('screen-home')">‹ Back</button>
+            <span class="nav-title">Add Node</span>
+            <div class="nav-spacer"></div>
+          </div>
+
+          <div style="margin: 14px 0 20px 0;">
+            <h2 style="font-size: 24px; font-weight: 700;" id="discover-header-title">Searching Nearby…</h2>
+            <p style="font-size: 13px; color: var(--text-secondary); margin-top: 4px;" id="discover-header-sub">
+              Scanning 868 MHz LoRa channels & local RF gateway…
+            </p>
+          </div>
+
+          <!-- Radar Scanner -->
+          <div class="radar-container" id="discover-radar">
+            <div class="radar-circle"></div>
+            <div class="radar-circle"></div>
+            <div class="radar-circle"></div>
+            <div class="radar-center-icon">⬡</div>
+          </div>
+
+          <!-- Single Node Result (Revealed after scan) -->
+          <div id="discover-node-result" style="display: none; animation: fadeIn 0.25s ease;">
+            <div class="apple-card" style="display: flex; align-items: center; gap: 14px; padding: 16px;">
+              <div style="width: 48px; height: 48px; border-radius: 14px; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 24px;">
+                ⬡
+              </div>
+              <div style="flex: 1;">
+                <div style="font-size: 16px; font-weight: 700;">BeHive Node 001</div>
+                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                  Node ID: BEHIVE-001 • RSSI: -82 dBm
+                </div>
+              </div>
+              <button class="demo-btn" style="background: var(--apple-blue-bg); color: var(--apple-blue); border: none; padding: 8px 16px; border-radius: 12px; font-size: 14px;" onclick="confirmAddNode()">
+                Add
+              </button>
+            </div>
+
+            <p style="font-size: 12px; color: var(--text-tertiary); text-align: center; margin-top: 10px;">
+              Single demo node discovered per IEEE Phase 2 test protocol.
+            </p>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SCREEN 4: MAIN HIVE DETAILS (All 13 Required Sections)
+             ================================================================ -->
+        <div class="app-screen" id="screen-detail">
+          <div class="apple-navbar">
+            <button class="nav-back-btn" onclick="showScreen('screen-home')">‹ Hives</button>
+            <span class="nav-title">Hive Telemetry</span>
+            <div class="nav-spacer"></div>
+          </div>
+
+          <!-- ==============================================================
+               1. MAIN HIVE STATUS (Header & Status Badges)
+               ============================================================== -->
+          <div class="apple-card">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+              <div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <h2 style="font-size: 23px; font-weight: 800;" id="detail-hive-name">Main Hive</h2>
+                  <span style="font-size: 12px; color: var(--apple-blue); font-weight: 600; cursor: pointer; background: var(--apple-blue-bg); padding: 2px 8px; border-radius: 6px;" onclick="openRenameModal()">Rename</span>
+                </div>
+                <p style="font-size: 12px; color: var(--text-secondary); margin-top: 3px;">Hive ID: BEHIVE-001</p>
+              </div>
+
+              <!-- Overall Status: 🟢 Normal, 🟡 Warning, 🔴 Critical, ⚪ Offline -->
+              <div class="status-badge normal" id="detail-status-badge">
+                <span class="status-dot"></span>
+                <span id="detail-status-text">Normal</span>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 0.8px solid var(--border-hairline); font-size: 12px;">
+              <span style="color: var(--text-secondary);">Last Updated: 2 min ago (14:30 UTC)</span>
+              <span style="color: var(--apple-green); font-weight: 600;">LoRa: Connected</span>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               2. PRIMARY LIVE STATISTICS (Main Cards)
+               ============================================================== -->
+          <h3 class="section-title">Primary Live Statistics</h3>
+          <p class="section-sub">Brood homeostasis & on-device TinyML inference</p>
+
+          <div class="stats-grid-2x2">
+            <div class="stat-card">
+              <div class="stat-card-label">🌡 Current Brood Temp</div>
+              <div class="stat-card-value" id="val-primary-temp" style="color: var(--apple-green);">34.7°C</div>
+              <div class="stat-card-sub">Optimal: 34.0–35.0°C</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-card-label">🤖 AI Status / Anomaly</div>
+              <div class="stat-card-value" id="val-primary-ai" style="color: var(--apple-green);">Normal</div>
+              <div class="stat-card-sub" id="val-primary-score">Score: 0.12 / 1.0</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-card-label">🔋 Battery Level</div>
+              <div class="stat-card-value">87%</div>
+              <div class="stat-card-sub">3.91 V • Normal</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-card-label">📡 Signal Strength</div>
+              <div class="stat-card-value">-82 dBm</div>
+              <div class="stat-card-sub">SNR +9.2 dB • Good</div>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               3. TEMPERATURE HISTORY
+               ============================================================== -->
+          <h3 class="section-title">Temperature History</h3>
+          <p class="section-sub">Brood temperature trends & homeostasis target band</p>
+
+          <div class="segmented-control" id="seg-temp-range">
+            <div class="segment-item" onclick="setTempRange('1 Hour')">1 Hour</div>
+            <div class="segment-item" onclick="setTempRange('6 Hours')">6 Hours</div>
+            <div class="segment-item active" onclick="setTempRange('24 Hours')">24 Hours</div>
+            <div class="segment-item" onclick="setTempRange('7 Days')">7 Days</div>
+            <div class="segment-item" onclick="setTempRange('30 Days')">30 Days</div>
+            <div class="segment-item" onclick="setTempRange('Custom')">Custom</div>
+          </div>
+
+          <div class="apple-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="font-weight: 600;">Brood Nest Temperature</span>
+              <span style="color: var(--text-secondary); font-size: 11px; display: flex; align-items: center; gap: 4px;">
+                <span style="width: 8px; height: 8px; border-radius: 50%; background: var(--apple-green);"></span>
+                Homeostasis (34–35°C)
+              </span>
+            </div>
+
+            <div class="chart-container">
+              <canvas id="tempHistoryCanvas"></canvas>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); border-top: 0.8px solid var(--border-hairline); padding-top: 12px; margin-top: 8px;">
+              <div>
+                <div style="font-size: 14px; font-weight: 700;">32.8°C</div>
+                <div style="font-size: 10px; color: var(--text-secondary);">Minimum</div>
+              </div>
+              <div>
+                <div style="font-size: 14px; font-weight: 700;">34.5°C</div>
+                <div style="font-size: 10px; color: var(--text-secondary);">Average</div>
+              </div>
+              <div>
+                <div style="font-size: 14px; font-weight: 700;">36.1°C</div>
+                <div style="font-size: 10px; color: var(--text-secondary);">Maximum</div>
+              </div>
+              <div>
+                <div style="font-size: 14px; font-weight: 700; color: var(--apple-amber);">1 Crit • 3 Warn</div>
+                <div style="font-size: 10px; color: var(--text-secondary);">Events</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               4 & 5. HISTORICAL SUMMARY & ACCESS TO FULL HISTORY
+               ============================================================== -->
+          <h3 class="section-title">Historical Summary</h3>
+          <p class="section-sub">Consolidated behavioral metrics</p>
+
+          <div class="apple-card">
+            <div style="font-size: 11px; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 12px;">
+              Last 7 Days Summary
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px;">
+              <div>
+                <div style="font-size: 16px; font-weight: 700;">34.5°C</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Average Temp</div>
+              </div>
+              <div>
+                <div style="font-size: 16px; font-weight: 700;">32.8°C</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Minimum</div>
+              </div>
+              <div>
+                <div style="font-size: 16px; font-weight: 700;">36.1°C</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Maximum</div>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; border-top: 0.8px solid var(--border-hairline); padding-top: 12px;">
+              <div>
+                <div style="font-size: 16px; font-weight: 700;">67.2%</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Avg Humidity</div>
+              </div>
+              <div>
+                <div style="font-size: 16px; font-weight: 700; color: var(--apple-amber);">4</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Anomalies</div>
+              </div>
+              <div>
+                <div style="font-size: 16px; font-weight: 700; color: var(--apple-red);">1</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">Critical Events</div>
+              </div>
+            </div>
+
+            <button class="apple-btn-outline" onclick="showScreen('screen-history')">
+              📊 Open Full Data History Table →
+            </button>
+          </div>
+
+          <!-- ==============================================================
+               6. AI ANOMALY HISTORY
+               ============================================================== -->
+          <h3 class="section-title">AI Anomaly History</h3>
+          <p class="section-sub">Reconstruction error from on-device INT8 autoencoder</p>
+
+          <div class="apple-card">
+            <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px;">
+              <span style="font-weight: 600;">Reconstruction Error (0.0 to 1.0)</span>
+              <span style="color: var(--apple-amber); font-weight: 600;">Warning Threshold: 0.70</span>
+            </div>
+
+            <div class="chart-container">
+              <canvas id="aiScoreCanvas"></canvas>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); margin-top: 6px;">
+              <span>🟢 Normal: &lt; 0.50</span>
+              <span>🟡 Warning: 0.50–0.70</span>
+              <span>🔴 Critical: &gt; 0.70</span>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               7. ENVIRONMENTAL HISTORY (Tabs: Temp / Humidity / Environment)
+               ============================================================== -->
+          <h3 class="section-title">Environmental History</h3>
+          <p class="section-sub">Multi-parameter ambient telemetry</p>
+
+          <div class="segmented-control" id="seg-env-mode">
+            <div class="segment-item active" onclick="setEnvMode('Temperature')">Temperature</div>
+            <div class="segment-item" onclick="setEnvMode('Humidity')">Humidity</div>
+            <div class="segment-item" onclick="setEnvMode('Environment')">Environment</div>
+          </div>
+
+          <div class="apple-card">
+            <div style="font-size: 13px; font-weight: 600; margin-bottom: 6px;" id="env-chart-title">
+              Temperature History (24h)
+            </div>
+            <div class="chart-container">
+              <canvas id="envCanvas"></canvas>
+            </div>
+            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;" id="env-chart-note">
+              Thermal homeostasis maintained within 0.3°C variance.
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               8. THERMAL BEHAVIOUR ANALYSIS
+               ============================================================== -->
+          <h3 class="section-title">Thermal Behaviour Analysis</h3>
+          <p class="section-sub">Calculated thermodynamic indicators</p>
+
+          <div class="apple-card">
+            <div class="inset-row">
+              <span class="inset-label">Current Trend</span>
+              <span class="inset-value" style="color: var(--apple-green);">Stable</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">24-Hour Trend</span>
+              <span class="inset-value">Slight Cooling</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Temperature Change</span>
+              <span class="inset-value">-0.6°C</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Average Daily Range</span>
+              <span class="inset-value">1.2°C</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Thermal Stability</span>
+              <span class="inset-value" style="color: var(--apple-green);">Good</span>
+            </div>
+
+            <div style="font-size: 11px; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.5px; text-transform: uppercase; margin: 14px 0 8px 0;">
+              Compare Periods: Today vs Yesterday
+            </div>
+
+            <div class="inset-row">
+              <span class="inset-label">Average Temperature</span>
+              <span class="inset-value" style="color: var(--apple-green);">34.7°C ↑ 0.3°C</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Thermal Stability</span>
+              <span class="inset-value" style="color: var(--apple-green);">Improved</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Anomaly Events</span>
+              <span class="inset-value">1 → 0 Resolved</span>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               9. EVENT AND ALERT HISTORY
+               ============================================================== -->
+          <h3 class="section-title">Event and Alert History</h3>
+          <p class="section-sub">Traceable interventions & anomaly alerts</p>
+
+          <div class="segmented-control" id="seg-event-filter">
+            <div class="segment-item active" onclick="filterEvents('All')">All</div>
+            <div class="segment-item" onclick="filterEvents('Normal')">Normal</div>
+            <div class="segment-item" onclick="filterEvents('Warning')">Warning</div>
+            <div class="segment-item" onclick="filterEvents('Critical')">Critical</div>
+          </div>
+
+          <div class="apple-card" id="event-list-container">
+            <!-- Event Items populated dynamically -->
+          </div>
+
+          <!-- ==============================================================
+               10. ENVIRONMENTAL STATS (Secondary Measurements)
+               ============================================================== -->
+          <h3 class="section-title">Environmental Stats</h3>
+          <p class="section-sub">Secondary ambient measurements</p>
+
+          <div class="stats-grid-2x2">
+            <div class="stat-card">
+              <div class="stat-card-label">💧 Humidity</div>
+              <div class="stat-card-value">68%</div>
+              <div class="stat-card-sub">Brood chamber</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-card-label">🌡 Ambient Temp</div>
+              <div class="stat-card-value">30.2°C</div>
+              <div class="stat-card-sub">External probe</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-card-label">🌬 Gas / Air Indicator</div>
+              <div class="stat-card-value">42.1 kΩ</div>
+              <div class="stat-card-sub">Clean air index</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-card-label">Atmospheric Pressure</div>
+              <div class="stat-card-value">1012.8</div>
+              <div class="stat-card-sub">hPa barometric</div>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               11. BATTERY AND POWER STATUS
+               ============================================================== -->
+          <h3 class="section-title">Battery and Power Status</h3>
+          <p class="section-sub">Power subsystem & energy profile</p>
+
+          <div class="apple-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <span style="font-size: 16px; font-weight: 700;">Capacity: 87%</span>
+              <span style="font-size: 14px; font-weight: 600; color: var(--text-secondary);">3.91 V</span>
+            </div>
+
+            <!-- Battery Progress Bar -->
+            <div style="width: 100%; height: 8px; border-radius: 4px; background: var(--border-hairline); overflow: hidden; margin-bottom: 12px;">
+              <div style="width: 87%; height: 100%; background: var(--apple-green); border-radius: 4px;"></div>
+            </div>
+
+            <div class="inset-row">
+              <span class="inset-label">Operating Status</span>
+              <span class="inset-value" style="color: var(--apple-green);">Normal</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Estimated Battery Life</span>
+              <span class="inset-value">18.4 Months (Li-SOCl2 Profile)</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Solar Harvester</span>
+              <span class="inset-value" style="color: var(--apple-blue);">Active (Trickle 0.8 mA)</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Last Updated</span>
+              <span class="inset-value">2 min ago</span>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               12. COMMUNICATION STATUS
+               ============================================================== -->
+          <h3 class="section-title">Communication Status</h3>
+          <p class="section-sub">LoRa long-range radio diagnostics</p>
+
+          <div class="apple-card">
+            <div class="inset-row">
+              <span class="inset-label">Node Status</span>
+              <span class="inset-value" style="color: var(--apple-green);">Connected</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Last Packet</span>
+              <span class="inset-value">2 minutes ago (0xBE v1)</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Signal Strength (RSSI)</span>
+              <span class="inset-value">-82 dBm</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Signal Quality (SNR)</span>
+              <span class="inset-value">+9.2 dB (Good)</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Gateway Reader</span>
+              <span class="inset-value" style="color: var(--apple-green);">Online (RPi Zero 2 W)</span>
+            </div>
+            <div class="inset-row">
+              <span class="inset-label">Packet Delivery Ratio</span>
+              <span class="inset-value">98.6% (1000 Packets)</span>
+            </div>
+          </div>
+
+          <!-- ==============================================================
+               13. SYSTEM INFORMATION (Collapsible About Device)
+               ============================================================== -->
+          <div class="apple-card" style="cursor: pointer;" onclick="toggleSystemInfo()">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 16px; font-weight: 700;">About Device / System</span>
+              <span style="font-size: 13px; color: var(--apple-blue); font-weight: 600;" id="sysinfo-toggle-btn">▼ Show Details</span>
+            </div>
+
+            <div id="sysinfo-content" style="display: none; margin-top: 12px; border-top: 0.8px solid var(--border-hairline); padding-top: 10px;">
+              <div class="inset-row">
+                <span class="inset-label">Node ID</span>
+                <span class="inset-value">BEHIVE-001</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Firmware Version</span>
+                <span class="inset-value">1.0.0 (ESP32-C3)</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">AI Model</span>
+                <span class="inset-value">BeHive AI v1.0 (TinyML INT8)</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Architecture</span>
+                <span class="inset-value">24-8-3-8-24 Autoencoder (3.4 KB)</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Gateway Status</span>
+                <span class="inset-value" style="color: var(--apple-green);">Online (Local SQLite)</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Last Boot</span>
+                <span class="inset-value">Sep 3, 2026</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Uptime</span>
+                <span class="inset-value">48 Hours 24 Mins</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">IEEE Challenge</span>
+                <span class="inset-value">HART HardwAIre Phase 2</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="height: 20px;"></div>
+        </div>
+
+        <!-- ================================================================
+             SCREEN 5: DEDICATED DATA HISTORY (Section 4 with Search, Filters & Table)
+             ================================================================ -->
+        <div class="app-screen" id="screen-history">
+          <div class="apple-navbar">
+            <button class="nav-back-btn" onclick="showScreen('screen-detail')">‹ Telemetry</button>
+            <span class="nav-title">Data History</span>
+            <div class="nav-spacer"></div>
+          </div>
+
+          <div style="margin: 10px 0 16px 0;">
+            <h2 style="font-size: 24px; font-weight: 700;">📊 Telemetry Archive</h2>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+              BEHIVE-001 • All Historical Sample Packets
+            </p>
+          </div>
+
+          <!-- Search Input -->
+          <div style="background: #FFFFFF; border-radius: 12px; border: 1px solid var(--border-hairline); padding: 2px 12px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+            <span style="color: var(--text-secondary);">🔍</span>
+            <input type="text" id="history-search-input" oninput="renderHistoryTable()" placeholder="Search date, time, or status…" style="width: 100%; height: 38px; border: none; outline: none; font-size: 13px; font-family: inherit;" />
+          </div>
+
+          <!-- Filter Chips -->
+          <div class="segmented-control" id="seg-history-filter">
+            <div class="segment-item active" onclick="filterHistoryStatus('All')">All</div>
+            <div class="segment-item" onclick="filterHistoryStatus('Normal')">Normal</div>
+            <div class="segment-item" onclick="filterHistoryStatus('Warning')">Warning</div>
+            <div class="segment-item" onclick="filterHistoryStatus('Critical')">Critical</div>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 12px;">
+            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="checkbox" id="chk-anomalies-only" onchange="renderHistoryTable()" />
+              <span>Anomalies Only (Score ≥ 0.50)</span>
+            </label>
+            <span style="color: var(--text-secondary);" id="history-row-count">6 records</span>
+          </div>
+
+          <!-- Table Card -->
+          <div class="apple-card" style="padding: 10px;">
+            <table class="history-table">
+              <thead>
+                <tr>
+                  <th>Date & Time</th>
+                  <th>Brood</th>
+                  <th>Humidity</th>
+                  <th>AI Score</th>
+                  <th style="text-align: right;">Status</th>
+                </tr>
+              </thead>
+              <tbody id="history-table-body">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+          <button class="apple-btn-outline" onclick="exportCsvDemo()">
+            📥 Export CSV Dataset (IEEE Spec Section 8.1)
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 1: RENAME HIVE (Apple Style)
+       ====================================================================== -->
+  <div class="modal-backdrop" id="modal-rename">
+    <div class="modal-sheet">
+      <div class="modal-title">Rename Hive</div>
+      <div class="modal-desc">Enter a friendly identifier for this BeHive node:</div>
+      <input type="text" class="modal-input" id="input-rename-hive" value="Main Hive" />
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" onclick="closeRenameModal()">Cancel</button>
+        <button class="modal-btn-save" onclick="saveRenameHive()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 2: ACKNOWLEDGE ALERT (IEEE Spec Section 8.1)
+       ====================================================================== -->
+  <div class="modal-backdrop" id="modal-ack">
+    <div class="modal-sheet">
+      <div class="modal-title">Acknowledge Alert</div>
+      <div class="modal-desc" id="ack-modal-desc">Add operator intervention note for IEEE Section 8.1 audit log:</div>
+      <input type="text" class="modal-input" id="input-ack-note" placeholder="e.g. Inspected hive; cluster contracted due to morning frost." />
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" onclick="closeAckModal()">Cancel</button>
+        <button class="modal-btn-save" onclick="saveAckAlert()">Submit Note</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       JAVASCRIPT LOGIC & INTERACTION
+       ====================================================================== -->
+  <script>
+    // ---------------------------------------------------------------------------
+    // Cloud API URL: paste here, or click the status chip (saved in the browser).
+    // Example: "https://behive-cloud-api.onrender.com"
+    // Do not paste Supabase anon / service_role keys.
+    // ---------------------------------------------------------------------------
+    let CLOUD_API_URL = "";
+    // Deliberately memory-only: do not persist an API secret in localStorage.
+    let CLOUD_API_KEY = "";
+
+    function cloudHeaders(json = false) {
+      const headers = { 'X-API-Key': CLOUD_API_KEY };
+      if (json) headers['Content-Type'] = 'application/json';
+      return headers;
+    }
+
+    // State management
+    let state = {
+      hiveName: "Main Hive",
+      hasNode: false,
+      currentScreen: "screen-login",
+      isAnomalyActive: false,
+      tempRange: "24 Hours",
+      envMode: "Temperature",
+      eventFilter: "All",
+      historyStatusFilter: "All",
+      sysInfoExpanded: false,
+      acknowledgingEventId: null
+    };
+
+    // Dataset
+    const historicalReadings = [
+      { dateTime: "Sep 5, 14:30", broodTemp: "34.7°C", humidity: "68%", aiScore: 0.12, status: "Normal" },
+      { dateTime: "Sep 5, 14:25", broodTemp: "34.6°C", humidity: "68%", aiScore: 0.15, status: "Normal" },
+      { dateTime: "Sep 5, 14:20", broodTemp: "34.8°C", humidity: "69%", aiScore: 0.18, status: "Normal" },
+      { dateTime: "Sep 5, 14:15", broodTemp: "33.9°C", humidity: "70%", aiScore: 0.64, status: "Warning" },
+      { dateTime: "Sep 5, 14:10", broodTemp: "31.7°C", humidity: "73%", aiScore: 0.94, status: "Critical" },
+      { dateTime: "Sep 5, 14:05", broodTemp: "34.5°C", humidity: "68%", aiScore: 0.14, status: "Normal" }
+    ];
+
+    const alertEvents = [
+      { id: "evt-1", severity: "Critical", title: "Rapid Temperature Drop", detail: "31.7°C • AI Score 0.94 • Inspect hive immediately", time: "Sep 5, 14:32" },
+      { id: "evt-2", severity: "Warning", title: "Unusual Thermal Variation", detail: "33.8°C • AI Score 0.68 • Transient draft detected", time: "Sep 4, 11:15" },
+      { id: "evt-3", severity: "Normal", title: "Hive Returned to Normal", detail: "34.6°C • AI Score 0.12 • Homeostasis recovered", time: "Sep 3, 08:00" }
+    ];
+
+    // Navigation
+    function showScreen(screenId) {
+      document.querySelectorAll('.app-screen').forEach(el => el.classList.remove('active'));
+      const target = document.getElementById(screenId);
+      if (target) {
+        target.classList.add('active');
+        state.currentScreen = screenId;
+      }
+
+      if (screenId === 'screen-discover') {
+        runDiscoveryScan();
+      } else if (screenId === 'screen-detail') {
+        renderCharts();
+        renderEvents();
+      } else if (screenId === 'screen-history') {
+        renderHistoryTable();
+      }
+    }
+
+    // Discovery Flow
+    function runDiscoveryScan() {
+      const radar = document.getElementById('discover-radar');
+      const result = document.getElementById('discover-node-result');
+      const title = document.getElementById('discover-header-title');
+      const sub = document.getElementById('discover-header-sub');
+
+      radar.style.display = 'flex';
+      result.style.display = 'none';
+      title.innerText = 'Searching Nearby…';
+      sub.innerText = 'Scanning 868 MHz LoRa channels & local RF gateway…';
+
+      setTimeout(() => {
+        radar.style.display = 'none';
+        result.style.display = 'block';
+        title.innerText = '1 Available Node Found';
+        sub.innerText = 'Select the node to pair with your local dashboard:';
+      }, 1400);
+    }
+
+    function confirmAddNode() {
+      state.hasNode = true;
+      document.getElementById('home-empty-state').style.display = 'none';
+      document.getElementById('home-hive-list').style.display = 'block';
+      document.getElementById('home-subtitle').innerText = '1 Connected Hive';
+      saveDb();
+      showScreen('screen-home');
+    }
+
+    // Database persistence (SQLite/localStorage emulation for phone use)
+    function saveDb() {
+      try {
+        localStorage.setItem('behive_state', JSON.stringify(state));
+        localStorage.setItem('behive_alerts', JSON.stringify(alertEvents));
+        localStorage.setItem('behive_readings', JSON.stringify(historicalReadings));
+      } catch (e) {}
+    }
+
+    function loadDb() {
+      try {
+        const savedState = localStorage.getItem('behive_state');
+        if (savedState) {
+          const parsed = JSON.parse(savedState);
+          state.hasNode = parsed.hasNode || false;
+          state.hiveName = parsed.hiveName || "Main Hive";
+          if (state.hasNode) {
+            document.getElementById('home-empty-state').style.display = 'none';
+            document.getElementById('home-hive-list').style.display = 'block';
+            document.getElementById('home-subtitle').innerText = '1 Connected Hive';
+            document.getElementById('home-card-hive-name').innerText = state.hiveName;
+            document.getElementById('detail-hive-name').innerText = state.hiveName;
+          }
+        }
+        const savedAlerts = localStorage.getItem('behive_alerts');
+        if (savedAlerts) {
+          const parsed = JSON.parse(savedAlerts);
+          if (Array.isArray(parsed)) {
+            alertEvents.length = 0;
+            parsed.forEach(a => alertEvents.push(a));
+          }
+        }
+        const savedReadings = localStorage.getItem('behive_readings');
+        if (savedReadings) {
+          const parsed = JSON.parse(savedReadings);
+          if (Array.isArray(parsed)) {
+            historicalReadings.length = 0;
+            parsed.forEach(reading => historicalReadings.push(reading));
+          }
+        }
+      } catch (e) {}
+    }
+
+    // Rename Flow
+    function openRenameModal() {
+      document.getElementById('input-rename-hive').value = state.hiveName;
+      document.getElementById('modal-rename').classList.add('active');
+    }
+
+    function closeRenameModal() {
+      document.getElementById('modal-rename').classList.remove('active');
+    }
+
+    function saveRenameHive() {
+      const val = document.getElementById('input-rename-hive').value.trim();
+      if (val) {
+        state.hiveName = val;
+        document.getElementById('home-card-hive-name').innerText = val;
+        document.getElementById('detail-hive-name').innerText = val;
+        saveDb();
+      }
+      closeRenameModal();
+    }
+
+    // Event History Rendering & Filters
+    function filterEvents(severity) {
+      state.eventFilter = severity;
+      document.querySelectorAll('#seg-event-filter .segment-item').forEach(el => {
+        el.classList.toggle('active', el.innerText === severity);
+      });
+      renderEvents();
+    }
+
+    function renderEvents() {
+      const container = document.getElementById('event-list-container');
+      container.innerHTML = '';
+
+      const filtered = alertEvents.filter(e => state.eventFilter === 'All' || e.severity === state.eventFilter);
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div style="font-size: 13px; color: var(--text-secondary); text-align: center; padding: 12px 0;">No ${state.eventFilter} events recorded.</div>`;
+        return;
+      }
+
+      filtered.forEach((e, idx) => {
+        const item = document.createElement('div');
+        item.style.padding = '8px 0';
+        if (idx < filtered.length - 1) {
+          item.style.borderBottom = '0.8px solid var(--border-hairline)';
+        }
+
+        const dotColor = e.severity === 'Critical' ? 'var(--apple-red)' : e.severity === 'Warning' ? 'var(--apple-amber)' : 'var(--apple-green)';
+
+        item.innerHTML = `
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <div style="width: 8px; height: 8px; border-radius: 50%; background: ${dotColor}; margin-top: 4px;"></div>
+            <div style="flex: 1;">
+              <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 600;">
+                <span>${e.title}</span>
+                <span style="font-size: 11px; color: var(--text-secondary);">${e.time}</span>
+              </div>
+              <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">${e.detail}</div>
+              ${(e.severity === 'Critical' || e.severity === 'Warning') ? `
+                <div style="margin-top: 6px;">
+                  <span style="font-size: 12px; color: var(--apple-blue); font-weight: 600; cursor: pointer;" onclick="openAckModal('${e.id}', '${e.title}')">
+                    Acknowledge Alert & Add Note
+                  </span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+        container.appendChild(item);
+      });
+    }
+
+    // Acknowledge Alert Modal
+    function openAckModal(eventId, title) {
+      state.acknowledgingEventId = eventId;
+      document.getElementById('ack-modal-desc').innerText = `Add operator intervention note for "${title}":`;
+      document.getElementById('input-ack-note').value = '';
+      document.getElementById('modal-ack').classList.add('active');
+    }
+
+    function closeAckModal() {
+      document.getElementById('modal-ack').classList.remove('active');
+      state.acknowledgingEventId = null;
+    }
+
+    function saveAckAlert() {
+      const note = document.getElementById('input-ack-note').value.trim() || 'Acknowledged by operator';
+      const eventId = state.acknowledgingEventId;
+      if (CLOUD_API_URL && eventId) {
+        fetch(`${CLOUD_API_URL}/api/alerts/${encodeURIComponent(eventId)}/ack`, {
+          method: 'POST',
+          headers: cloudHeaders(true),
+          body: JSON.stringify({ operator_note: note })
+        }).catch(() => {});
+      }
+      alert(`Operator note recorded for audit log (IEEE Section 8.1):\n"${note}"`);
+      closeAckModal();
+    }
+
+    // History Table Rendering & Search
+    function filterHistoryStatus(status) {
+      state.historyStatusFilter = status;
+      document.querySelectorAll('#seg-history-filter .segment-item').forEach(el => {
+        el.classList.toggle('active', el.innerText === status);
+      });
+      renderHistoryTable();
+    }
+
+    function renderHistoryTable() {
+      const tbody = document.getElementById('history-table-body');
+      const query = (document.getElementById('history-search-input')?.value || '').toLowerCase();
+      const anomaliesOnly = document.getElementById('chk-anomalies-only')?.checked || false;
+
+      tbody.innerHTML = '';
+
+      const filtered = historicalReadings.filter(r => {
+        const matchesQuery = !query || r.dateTime.toLowerCase().includes(query) || r.status.toLowerCase().includes(query);
+        const matchesStatus = state.historyStatusFilter === 'All' || r.status === state.historyStatusFilter;
+        const matchesAnomaly = !anomaliesOnly || (r.aiScore >= 0.50);
+        return matchesQuery && matchesStatus && matchesAnomaly;
+      });
+
+      document.getElementById('history-row-count').innerText = `${filtered.length} samples`;
+
+      filtered.forEach(r => {
+        const tr = document.createElement('tr');
+        const badgeClass = r.status === 'Critical' ? 'critical' : r.status === 'Warning' ? 'warning' : 'normal';
+        tr.innerHTML = `
+          <td style="font-weight: 600;">${r.dateTime}</td>
+          <td>${r.broodTemp}</td>
+          <td>${r.humidity}</td>
+          <td style="font-weight: 500; color: ${r.aiScore >= 0.7 ? 'var(--apple-red)' : r.aiScore >= 0.5 ? 'var(--apple-amber)' : 'inherit'};">${r.aiScore.toFixed(2)}</td>
+          <td style="text-align: right;">
+            <span class="status-badge ${badgeClass}" style="padding: 2px 8px; font-size: 11px;">
+              <span class="status-dot"></span>
+              ${r.status}
+            </span>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function exportCsvDemo() {
+      if (CLOUD_API_URL && CLOUD_API_KEY) {
+        fetch(`${CLOUD_API_URL}/api/export.csv`, { headers: cloudHeaders() })
+          .then(response => {
+            if (!response.ok) throw new Error('CSV export failed');
+            return response.blob();
+          })
+          .then(downloadCsvBlob)
+          .catch(() => alert('Cloud export failed. Check the HTTPS URL and API key.'));
+        return;
+      }
+      let csv = "Timestamp,BroodTemp_dC,Humidity_Pct,AI_Anomaly_Score,Status,Node_ID\n";
+      historicalReadings.forEach(r => {
+        csv += `"${r.dateTime}",${r.broodTemp},${r.humidity},${r.aiScore},"${r.status}","BEHIVE-001"\n`;
+      });
+      downloadCsvBlob(new Blob([csv], { type: "text/csv" }));
+    }
+
+    function downloadCsvBlob(blob) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "behive_telemetry_export.csv";
+      a.click();
+    }
+
+    // Toggle Collapsible System Info
+    function toggleSystemInfo() {
+      state.sysInfoExpanded = !state.sysInfoExpanded;
+      document.getElementById('sysinfo-content').style.display = state.sysInfoExpanded ? 'block' : 'none';
+      document.getElementById('sysinfo-toggle-btn').innerText = state.sysInfoExpanded ? '▲ Hide Details' : '▼ Show Details';
+    }
+
+    // Range & Mode Switches
+    function setTempRange(range) {
+      state.tempRange = range;
+      document.querySelectorAll('#seg-temp-range .segment-item').forEach(el => {
+        el.classList.toggle('active', el.innerText === range);
+      });
+      drawTempChart();
+    }
+
+    function setEnvMode(mode) {
+      state.envMode = mode;
+      document.querySelectorAll('#seg-env-mode .segment-item').forEach(el => {
+        el.classList.toggle('active', el.innerText === mode);
+      });
+      document.getElementById('env-chart-title').innerText = `${mode} Trend (24h)`;
+      document.getElementById('env-chart-note').innerText = mode === 'Humidity' ?
+        'Brood relative humidity consistently maintained at 66%–71%.' :
+        mode === 'Environment' ?
+        'Atmospheric pressure: 1012.8 hPa • Gas resistance: 42.1 kΩ' :
+        'Thermal homeostasis maintained within 0.3°C variance.';
+      drawEnvChart();
+    }
+
+    // Interactive Demo Anomaly Toggle
+    function toggleAnomalyDemo() {
+      state.isAnomalyActive = !state.isAnomalyActive;
+      const btn = document.getElementById('btn-toggle-anomaly');
+
+      if (state.isAnomalyActive) {
+        btn.innerText = 'Reset to Normal';
+        btn.style.color = 'var(--apple-red)';
+
+        // Update Live stats
+        document.getElementById('val-primary-temp').innerText = '31.7°C';
+        document.getElementById('val-primary-temp').style.color = 'var(--apple-red)';
+        document.getElementById('val-primary-ai').innerText = 'Critical Anomaly';
+        document.getElementById('val-primary-ai').style.color = 'var(--apple-red)';
+        document.getElementById('val-primary-score').innerText = 'Score: 0.94 / 1.0';
+
+        // Badges
+        const detailBadge = document.getElementById('detail-status-badge');
+        detailBadge.className = 'status-badge critical';
+        document.getElementById('detail-status-text').innerText = 'Critical';
+
+        const homeBadge = document.getElementById('home-badge');
+        homeBadge.className = 'status-badge critical';
+        document.getElementById('home-badge-text').innerText = 'Critical';
+        document.getElementById('home-val-temp').innerText = '31.7°C';
+        document.getElementById('home-val-ai').innerText = '0.94';
+      } else {
+        btn.innerText = 'Simulate Anomaly';
+        btn.style.color = 'var(--apple-blue)';
+
+        // Update Live stats back to normal
+        document.getElementById('val-primary-temp').innerText = '34.7°C';
+        document.getElementById('val-primary-temp').style.color = 'var(--apple-green)';
+        document.getElementById('val-primary-ai').innerText = 'Normal';
+        document.getElementById('val-primary-ai').style.color = 'var(--apple-green)';
+        document.getElementById('val-primary-score').innerText = 'Score: 0.12 / 1.0';
+
+        // Badges
+        const detailBadge = document.getElementById('detail-status-badge');
+        detailBadge.className = 'status-badge normal';
+        document.getElementById('detail-status-text').innerText = 'Normal';
+
+        const homeBadge = document.getElementById('home-badge');
+        homeBadge.className = 'status-badge normal';
+        document.getElementById('home-badge-text').innerText = 'Normal';
+        document.getElementById('home-val-temp').innerText = '34.7°C';
+        document.getElementById('home-val-ai').innerText = '0.12';
+      }
+
+      renderCharts();
+    }
+
+    function resetDemoFlow() {
+      try {
+        localStorage.clear();
+      } catch (e) {}
+      window.location.reload();
+    }
+
+    // ========================================================================
+    // MINIMALIST APPLE CANVAS CHARTS
+    // ========================================================================
+    function renderCharts() {
+      drawTempChart();
+      drawAiChart();
+      drawEnvChart();
+    }
+
+    function drawTempChart() {
+      const canvas = document.getElementById('tempHistoryCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Shaded Optimal Brood Homeostasis Band (34–35°C)
+      const bandTop = h * 0.28;
+      const bandHeight = h * 0.40;
+
+      ctx.fillStyle = 'rgba(52, 199, 89, 0.08)';
+      ctx.fillRect(0, bandTop, w, bandHeight);
+
+      // Baseline reference lines
+      ctx.strokeStyle = '#E5E5EA';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, bandTop);
+      ctx.lineTo(w, bandTop);
+      ctx.moveTo(0, bandTop + bandHeight);
+      ctx.lineTo(w, bandTop + bandHeight);
+      ctx.stroke();
+
+      // Points: Normal vs Anomaly drop
+      let points = state.isAnomalyActive ?
+        [0.48, 0.46, 0.50, 0.52, 0.48, 0.51, 0.18, 0.14, 0.16] :
+        [0.48, 0.46, 0.52, 0.49, 0.50, 0.53, 0.38, 0.49, 0.51];
+
+      // Draw Gradient Under Curve
+      ctx.beginPath();
+      points.forEach((val, i) => {
+        const x = (w / (points.length - 1)) * i;
+        const y = h * (1 - val);
+        if (i === 0) {
+          ctx.moveTo(x, h);
+          ctx.lineTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.lineTo(w, h);
+      ctx.closePath();
+
+      const gradient = ctx.createLinearGradient(0, 0, 0, h);
+      gradient.addColorStop(0, state.isAnomalyActive ? 'rgba(255, 59, 48, 0.18)' : 'rgba(52, 199, 89, 0.16)');
+      gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = gradient;
+      ctx.fill();
+
+      // Draw Smooth Line
+      ctx.beginPath();
+      points.forEach((val, i) => {
+        const x = (w / (points.length - 1)) * i;
+        const y = h * (1 - val);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = state.isAnomalyActive ? '#FF3B30' : '#34C759';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Draw Data Dots & Event Marker
+      points.forEach((val, i) => {
+        const x = (w / (points.length - 1)) * i;
+        const y = h * (1 - val);
+
+        const isEvent = (i === 6);
+        ctx.beginPath();
+        ctx.arc(x, y, isEvent ? 5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = isEvent ? (state.isAnomalyActive ? '#FF3B30' : '#FF9500') : '#FFFFFF';
+        ctx.strokeStyle = isEvent ? (state.isAnomalyActive ? '#FF3B30' : '#FF9500') : (state.isAnomalyActive ? '#FF3B30' : '#34C759');
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+
+    function drawAiChart() {
+      const canvas = document.getElementById('aiScoreCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Threshold lines
+      const critY = h * (1 - 0.70);
+      const warnY = h * (1 - 0.50);
+
+      ctx.strokeStyle = 'rgba(255, 59, 48, 0.4)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, critY);
+      ctx.lineTo(w, critY);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 149, 0, 0.4)';
+      ctx.beginPath();
+      ctx.moveTo(0, warnY);
+      ctx.lineTo(w, warnY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const scores = state.isAnomalyActive ?
+        [0.12, 0.15, 0.18, 0.22, 0.68, 0.88, 0.94] :
+        [0.12, 0.15, 0.18, 0.22, 0.64, 0.35, 0.12];
+
+      ctx.beginPath();
+      scores.forEach((s, i) => {
+        const x = (w / (scores.length - 1)) * i;
+        const y = h * (1 - s);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = state.isAnomalyActive ? '#FF3B30' : '#FF9500';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      scores.forEach((s, i) => {
+        const x = (w / (scores.length - 1)) * i;
+        const y = h * (1 - s);
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = s >= 0.7 ? '#FF3B30' : s >= 0.5 ? '#FF9500' : '#34C759';
+        ctx.fill();
+      });
+    }
+
+    function drawEnvChart() {
+      const canvas = document.getElementById('envCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      const vals = state.envMode === 'Humidity' ?
+        [0.68, 0.69, 0.67, 0.72, 0.70, 0.68, 0.69] :
+        state.envMode === 'Environment' ?
+        [0.50, 0.52, 0.51, 0.51, 0.53, 0.52, 0.52] :
+        [0.48, 0.50, 0.49, 0.51, 0.50, 0.49, 0.50];
+
+      ctx.beginPath();
+      vals.forEach((v, i) => {
+        const x = (w / (vals.length - 1)) * i;
+        const y = h * (1 - v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+
+      ctx.strokeStyle = state.envMode === 'Humidity' ? '#007AFF' : '#1C1C1E';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    // Keep live time updated
+    function updateClock() {
+      const now = new Date();
+      const hrs = String(now.getHours()).padStart(2, '0');
+      const mins = String(now.getMinutes()).padStart(2, '0');
+      const el = document.getElementById('current-time');
+      if (el) el.innerText = `${hrs}:${mins}`;
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    async function loadCloudData() {
+      const saved = (localStorage.getItem('behive_cloud_api') || '').trim();
+      if (!CLOUD_API_URL && saved) CLOUD_API_URL = saved.replace(/\/$/, '');
+      const label = document.getElementById('cloud-status-label');
+      const dot = document.getElementById('cloud-status-dot');
+      if (!CLOUD_API_URL) {
+        if (label) label.innerText = 'Local demo data';
+        return;
+      }
+      if (!CLOUD_API_KEY) {
+        if (label) label.innerText = 'Cloud key required — click to connect';
+        return;
+      }
+      if (label) label.innerText = 'Connecting to cloud…';
+      try {
+        const [telRes, alertRes] = await Promise.all([
+          fetch(`${CLOUD_API_URL}/api/nodes/BEHIVE-001/telemetry?time_range=30d`, { headers: cloudHeaders() }),
+          fetch(`${CLOUD_API_URL}/api/alerts/BEHIVE-001`, { headers: cloudHeaders() })
+        ]);
+        if (!telRes.ok) throw new Error('telemetry ' + telRes.status);
+        const tel = await telRes.json();
+        const alerts = alertRes.ok ? await alertRes.json() : { alerts: [] };
+
+        if (Array.isArray(tel.telemetry) && tel.telemetry.length) {
+          historicalReadings.length = 0;
+          tel.telemetry.forEach(row => {
+            historicalReadings.push({
+              dateTime: row.display_time || row.timestamp_utc || '',
+              broodTemp: (row.brood_temp != null ? row.brood_temp : '') + (String(row.brood_temp || '').includes('C') ? '' : '°C'),
+              humidity: (row.humidity != null ? Math.round(row.humidity) : '') + '%',
+              aiScore: Number(row.ai_score || 0),
+              status: row.status || 'Normal'
+            });
+          });
+        }
+
+        if (Array.isArray(alerts.alerts) && alerts.alerts.length) {
+          alertEvents.length = 0;
+          alerts.alerts.forEach(a => {
+            alertEvents.push({
+              id: a.id,
+              severity: a.severity,
+              title: a.title,
+              detail: a.detail,
+              time: a.timestamp_utc || a.display_time || ''
+            });
+          });
+        }
+
+        saveDb();
+
+        if (dot) dot.style.background = '#34C759';
+        if (label) label.innerText = 'Secure cloud API';
+        renderHistoryTable();
+        renderEvents();
+      } catch (err) {
+        if (dot) dot.style.background = '#FF9500';
+        if (label) label.innerText = 'Cloud unreachable — local data';
+      }
+    }
+
+    function promptCloudUrl() {
+      const current = CLOUD_API_URL || localStorage.getItem('behive_cloud_api') || '';
+      const next = window.prompt(
+        'Paste your deployed HTTPS FastAPI URL (no trailing slash).\nLeave blank for local demo data.',
+        current
+      );
+      if (next === null) return;
+      CLOUD_API_URL = next.trim().replace(/\/$/, '');
+      if (CLOUD_API_URL && !CLOUD_API_URL.startsWith('https://')) {
+        alert('For your API key’s safety, use an HTTPS URL. Local demo data will remain active.');
+        CLOUD_API_URL = '';
+        CLOUD_API_KEY = '';
+        localStorage.removeItem('behive_cloud_api');
+        return;
+      }
+      CLOUD_API_KEY = CLOUD_API_URL ? (window.prompt('Paste the BeHive API key. It will be kept only until this page is closed.', '') || '').trim() : '';
+      if (CLOUD_API_URL) localStorage.setItem('behive_cloud_api', CLOUD_API_URL);
+      else localStorage.removeItem('behive_cloud_api');
+      loadCloudData();
+    }
+
+    // Initial render
+    window.addEventListener('load', () => {
+      loadDb();
+      renderEvents();
+      renderHistoryTable();
+      const label = document.getElementById('cloud-status-label');
+      if (label) label.addEventListener('click', promptCloudUrl);
+      loadCloudData();
+    });
+  </script>
+</body>
+</html>

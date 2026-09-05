@@ -1,24 +1,38 @@
+# Environment Variables & Secrets
+.env
+*.env
+!.env.example
+
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
 .venv/
 venv/
+ENV/
 
-# Secrets and local DB
-.env
+# Databases & Local Logs
 *.db
 *.db-shm
 *.db-wal
+behive_cloud.db
+behive.db
 
-# Android
-Mobile Application/android/.gradle/
-Mobile Application/android/build/
-Mobile Application/android/app/build/
-Mobile Application/android/local.properties
+# Android Build & IDE Output
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+*.gradle/
+build/
+app/build/
+local.properties
 *.iml
 .idea/
+.vscode/
 
-# OS
+# OS Artifacts
 .DS_Store
 Thumbs.db
+Desktop.ini

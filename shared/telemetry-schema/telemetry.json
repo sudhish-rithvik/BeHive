@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BeHiveTelemetryPayload",
+  "type": "object",
+  "properties": {
+    "hive_id": {
+      "type": "string",
+      "example": "BEHIVE-001"
+    },
+    "node_id": {
+      "type": "string",
+      "example": "BEHIVE-001"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-09-05T23:00:00Z"
+    },
+    "brood_temperature": {
+      "type": "number",
+      "example": 34.7
+    },
+    "brood_temp": {
+      "type": "number",
+      "example": 34.7
+    },
+    "ambient_temp": {
+      "type": "number",
+      "example": 30.2
+    },
+    "humidity": {
+      "type": "number",
+      "example": 68
+    },
+    "gas_resistance": {
+      "type": "number",
+      "example": 42100
+    },
+    "pressure": {
+      "type": "number",
+      "example": 1012.8
+    },
+    "ai_anomaly_score": {
+      "type": "number",
+      "example": 0.12
+    },
+    "ai_status": {
+      "type": "string",
+      "enum": ["normal", "warning", "critical"],
+      "example": "normal"
+    },
+    "battery_voltage": {
+      "type": "number",
+      "example": 3.91
+    },
+    "battery_percentage": {
+      "type": "integer",
+      "example": 87
+    },
+    "battery_mv": {
+      "type": "integer",
+      "example": 3910
+    },
+    "battery_pct": {
+      "type": "integer",
+      "example": 87
+    },
+    "rssi": {
+      "type": "integer",
+      "example": -82
+    },
+    "snr": {
+      "type": "number",
+      "example": 9.2
+    },
+    "packet_id": {
+      "type": "string",
+      "example": "pkt-9f82a1"
+    },
+    "gateway_id": {
+      "type": "string",
+      "example": "RPI-GATEWAY-01"
+    }
+  },
+  "required": ["brood_temp"]
+}

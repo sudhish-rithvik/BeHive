@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: BeHive Cloud Platform API Contract
+  description: Formal API contract defining communication between Raspberry Pi Gateway, Cloud Backend, and Android Mobile Application.
+  version: 2.0.0
+servers:
+  - url: http://localhost:8000
+    description: Local Backend Service
+paths:
+  /api/v1/telemetry:
+    post:
+      summary: Upload validated telemetry packet from Raspberry Pi Gateway
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelemetryPacket'
+      responses:
+        '200':
+          description: Telemetry successfully ingested and buffered
+  /api/v1/hives:
+    get:
+      summary: List all registered BeHive nodes
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: List of hive nodes
+  /api/v1/hives/{hive_id}/latest:
+    get:
+      summary: Get latest telemetry and node status
+      parameters:
+        - name: hive_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Latest telemetry object
+  /api/v1/hives/{hive_id}/history:
+    get:
+      summary: Get historical telemetry records
+      parameters:
+        - name: hive_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: time_range
+          in: query
+          schema:
+            type: string
+            default: 24h
+      responses:
+        '200':
+          description: Array of historical telemetry readings
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    TelemetryPacket:
+      type: object
+      properties:
+        hive_id:
+          type: string
+        brood_temp:
+          type: number
+        ambient_temp:
+          type: number
+        humidity:
+          type: number
+        pressure:
+          type: number
+        gas_resistance:
+          type: number
+        ai_anomaly_score:
+          type: number
+        ai_status:
+          type: string
+        battery_pct:
+          type: integer
+        battery_mv:
+          type: integer
+        rssi:
+          type: integer
+        snr:
+          type: number
+        gateway_id:
+          type: string

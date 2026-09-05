@@ -1,23 +1,72 @@
-# BeHive
+# BeHive Monorepo Platform
 
-Two application layers:
+BeHive is an end-to-end autonomous honeybee thermal telemetry and AI anomaly detection platform.
 
 ```
-Mobile Application/   Android app + web demo
-Backend/              FastAPI, database, deploy config, ML
+BeHive Sensor Node (ESP32-C3 + DS18B20 + BME688)
+       ↓ (868 MHz LoRa Radio)
+Raspberry Pi Gateway (gateway/)
+       ↓ (HTTPS POST /api/v1/telemetry + X-API-Key)
+Backend Ingestion & API Layer (backend/)
+       ↓ (DATABASE_URL PostgreSQL pooler)
+Supabase Database (backend/supabase)
+       ↓ (HTTPS REST GET /api/v1/hives)
+Android Application (mobile/android)
 ```
 
-The applications never talk to Supabase directly. They call the API in `Backend/`.
+---
 
-## Mobile Application
+## Monorepo Architecture & Directory Structure
 
-- `Mobile Application/android` — open this folder in Android Studio
-- `Mobile Application/web/index.html` — browser demo
+```
+BeHive/
+├── mobile/                 # Mobile Application & Web Interface
+│   ├── android/            # Android Studio Native Jetpack Compose App
+│   ├── web/                # Standalone Web Dashboard Demo (index.html)
+│   └── README.md
+│
+├── backend/                # Cloud Ingestion & Telemetry Service
+│   ├── app/                # FastAPI Application (v1 & Legacy API Routes)
+│   │   ├── api/            # Gateway & Mobile Client Endpoints
+│   │   ├── services/       # Database Manager, Telemetry Buffer & Alerts
+│   │   ├── models/         # SQL Table Schemas
+│   │   └── schemas/        # Pydantic Telemetry Data Models
+│   ├── ml/                 # AI Forecasting Model & Jupyter Notebook
+│   ├── supabase/           # PostgreSQL Database Schemas & Migrations
+│   ├── app.py              # Backward Compatibility Entrypoint Wrapper
+│   ├── Dockerfile          # Production Containerization Specification
+│   ├── requirements.txt    # Python Backend Dependencies
+│   └── README.md
+│
+├── gateway/                # Raspberry Pi LoRa Gateway Service
+│   ├── src/                # LoRa Receiver, Packet Decoder, AI & Client
+│   ├── config/             # Gateway Settings & Frequency Tuning
+│   ├── main.py             # RPi Gateway Continuous Execution Daemon
+│   ├── requirements.txt    # Gateway Dependencies
+│   └── README.md
+│
+├── shared/                 # System Contracts & Telemetry Schema
+│   ├── api-contracts/      # OpenAPI Specification (openapi.yaml)
+│   ├── telemetry-schema/   # Shared Telemetry JSON Schema (telemetry.json)
+│   └── constants/          # System-wide Thresholds & Constants
+│
+├── docs/                   # Platform Architecture & Developer Documentation
+│   ├── architecture.md     # Component Isolation & Layer Responsibilities
+│   ├── data-flow.md        # End-to-End Packet Traversal Flow
+│   └── setup.md            # Developer & Hardware Setup Guide
+│
+├── README.md               # Monorepo Master Index
+├── .gitignore              # Monorepo Workspace Ignore Rules
+└── .env.example            # Environment Configuration Template
+```
 
-## Backend
+---
 
-- `Backend/app.py` — REST API
-- `Backend/ml/` — forecast stub + `beehive.ipynb`
-- Deploy with `Backend/Dockerfile`, `render.yaml`, or `railway.json`
+## Component Quick Start
 
-See `Mobile Application/README.md` and `Backend/README.md` for run steps and the two values to configure (`DATABASE_URL` and the Cloud API URL).
+- **Backend**: `cd backend && pip install -r requirements.txt && python app.py`
+- **Gateway**: `cd gateway && pip install -r requirements.txt && python main.py`
+- **Mobile**: Open `mobile/android` in Android Studio and build target APK.
+- **Web Demo**: Open `mobile/web/index.html` in any modern browser.
+
+For complete documentation on deployment, data flow, and architecture, refer to the [docs](file:///c:/Users/nandhini/Desktop/hacks%20n%20prg/BeHive-main/BeHive-main/docs/architecture.md) directory.
