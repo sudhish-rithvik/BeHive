@@ -71,15 +71,17 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Screen {
-    LOGIN, HOME, DISCOVER, DETAIL, DATA_HISTORY
+    LOGIN, HOME, DISCOVER, DETAIL, DATA_HISTORY, PROFILE
 }
 
 @Composable
 fun BeHiveApp() {
     val context = LocalContext.current
     val dbHelper = remember { BeHiveDatabaseHelper(context) }
+    val sharedPrefs = remember { context.getSharedPreferences("behive_prefs", android.content.Context.MODE_PRIVATE) }
 
-    var currentScreen by rememberSaveable { mutableStateOf(Screen.LOGIN) }
+    var isLoggedIn by rememberSaveable { mutableStateOf(sharedPrefs.getBoolean("is_logged_in", false)) }
+    var currentScreen by rememberSaveable { mutableStateOf(if (isLoggedIn) Screen.HOME else Screen.LOGIN) }
     var hasAddedNode by rememberSaveable { mutableStateOf(dbHelper.isNodePaired("BEHIVE-001")) }
     var hiveName by rememberSaveable { mutableStateOf(dbHelper.getHiveName("BEHIVE-001")) }
 
@@ -102,13 +104,18 @@ fun BeHiveApp() {
         ) {
             when (currentScreen) {
                 Screen.LOGIN -> LoginScreen(
-                    onLoginSuccess = { currentScreen = Screen.HOME }
+                    onLoginSuccess = {
+                        sharedPrefs.edit().putBoolean("is_logged_in", true).apply()
+                        isLoggedIn = true
+                        currentScreen = Screen.HOME
+                    }
                 )
                 Screen.HOME -> HomeScreen(
                     hasNode = hasAddedNode,
                     hiveName = hiveName,
                     onAddNodeClick = { currentScreen = Screen.DISCOVER },
-                    onOpenHive = { currentScreen = Screen.DETAIL }
+                    onOpenHive = { currentScreen = Screen.DETAIL },
+                    onOpenProfile = { currentScreen = Screen.PROFILE }
                 )
                 Screen.DISCOVER -> DiscoverScreen(
                     onBack = { currentScreen = Screen.HOME },
@@ -138,10 +145,19 @@ fun BeHiveApp() {
                     dbHelper = dbHelper,
                     onBack = { currentScreen = Screen.DETAIL }
                 )
+                Screen.PROFILE -> ProfileScreen(
+                    onBack = { currentScreen = Screen.HOME },
+                    onSignOut = {
+                        sharedPrefs.edit().clear().apply()
+                        isLoggedIn = false
+                        currentScreen = Screen.LOGIN
+                    }
+                )
             }
         }
     }
 }
+
 
 /* ==========================================================================
    SCREEN 1: LOGIN (Minimalist Apple Sign-in)
@@ -285,7 +301,8 @@ private fun HomeScreen(
     hasNode: Boolean,
     hiveName: String,
     onAddNodeClick: () -> Unit,
-    onOpenHive: () -> Unit
+    onOpenHive: () -> Unit,
+    onOpenProfile: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -315,23 +332,25 @@ private fun HomeScreen(
                 )
             }
 
-            // Clean Avatar
+            // Clean Avatar (Clickable to open About Me / Profile)
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(CardBg)
-                    .border(BorderStroke(1.dp, BorderHairline), CircleShape),
+                    .background(AppleBlue)
+                    .border(BorderStroke(1.dp, BorderHairline), CircleShape)
+                    .clickable { onOpenProfile() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "BH",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = Color.White
                 )
             }
         }
+
 
         if (!hasNode) {
             // Apple-style Empty State
@@ -2220,3 +2239,191 @@ private fun AppleEnvCanvas(mode: String) {
         drawPath(path, color = lineColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
     }
 }
+
+/* ==========================================================================
+   SCREEN 6: PROFILE / ABOUT ME (User Profile & Account Management)
+   ========================================================================== */
+
+@Composable
+private fun ProfileScreen(
+    onBack: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("behive_prefs", android.content.Context.MODE_PRIVATE) }
+
+    var name by remember { mutableStateOf(prefs.getString("user_name", "BeHive Demo Beekeeper") ?: "BeHive Demo Beekeeper") }
+    var email by remember { mutableStateOf(prefs.getString("user_email", "beekeeper@behive.io") ?: "beekeeper@behive.io") }
+    var phone by remember { mutableStateOf(prefs.getString("user_phone", "+1 (555) 019-2834") ?: "+1 (555) 019-2834") }
+    var place by remember { mutableStateOf(prefs.getString("user_place", "San Francisco, CA") ?: "San Francisco, CA") }
+    var isEditing by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "‹ Home",
+                fontSize = 16.sp,
+                color = AppleBlue,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { onBack() }
+            )
+            Spacer(Modifier.weight(1f))
+            Text("About Me / Profile", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Spacer(Modifier.weight(1f))
+        }
+
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBg),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(AppleBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("BH", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(email, fontSize = 13.sp, color = TextSecondary)
+                    }
+                }
+            }
+
+            item {
+                Text("Profile Information", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text("Account details stored permanently", fontSize = 12.sp, color = TextSecondary)
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBg),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        if (!isEditing) {
+                            ProfileDetailRow("Full Name", name)
+                            Divider(color = BorderHairline, modifier = Modifier.padding(vertical = 8.dp))
+                            ProfileDetailRow("Email Address", email)
+                            Divider(color = BorderHairline, modifier = Modifier.padding(vertical = 8.dp))
+                            ProfileDetailRow("Phone / Contact", phone)
+                            Divider(color = BorderHairline, modifier = Modifier.padding(vertical = 8.dp))
+                            ProfileDetailRow("Place / Location", place)
+
+                            Spacer(Modifier.height(16.dp))
+                            OutlinedButton(
+                                onClick = { isEditing = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("✏️ Edit Profile Details")
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Full Name") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = { phone = it },
+                                label = { Text("Phone / Contact Number") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = place,
+                                onValueChange = { place = it },
+                                label = { Text("Place / Location") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = { isEditing = false },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Cancel")
+                                }
+                                Button(
+                                    onClick = {
+                                        prefs.edit()
+                                            .putString("user_name", name)
+                                            .putString("user_phone", phone)
+                                            .putString("user_place", place)
+                                            .apply()
+                                        isEditing = false
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AppleBlue)
+                                ) {
+                                    Text("Save Changes")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBg),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text("Session & Account", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = { onSignOut() },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppleRed)
+                        ) {
+                            Text("🚪 Sign Out of Account")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, fontSize = 13.sp, color = TextSecondary)
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+    }
+}
+

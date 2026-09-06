@@ -21,6 +21,7 @@ CREATE_TABLES_POSTGRES = [
     """
     CREATE TABLE IF NOT EXISTS telemetry_hourly (
         id SERIAL PRIMARY KEY,
+        session_id TEXT,
         node_id TEXT,
         timestamp_utc TIMESTAMPTZ,
         display_time TEXT,
@@ -30,19 +31,34 @@ CREATE_TABLES_POSTGRES = [
         ai_score FLOAT,
         pressure FLOAT,
         gas_resistance FLOAT,
-        status TEXT
+        status TEXT,
+        source TEXT DEFAULT 'demo'
     )
     """,
     """
     CREATE TABLE IF NOT EXISTS alerts (
         id TEXT PRIMARY KEY,
+        session_id TEXT,
         node_id TEXT,
         severity TEXT,
         title TEXT,
         detail TEXT,
         timestamp_utc TIMESTAMPTZ,
         is_acknowledged INT DEFAULT 0,
-        operator_note TEXT
+        operator_note TEXT,
+        source TEXT DEFAULT 'demo'
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS demo_sessions (
+        session_id TEXT PRIMARY KEY,
+        node_id TEXT NOT NULL,
+        started_at TIMESTAMPTZ NOT NULL,
+        time_scale FLOAT NOT NULL DEFAULT 120.0,
+        status TEXT NOT NULL DEFAULT 'active',
+        phase TEXT NOT NULL DEFAULT 'phase1_healthy',
+        alerts_fired TEXT NOT NULL DEFAULT '[]',
+        mode TEXT NOT NULL DEFAULT 'demo'
     )
     """,
     """
@@ -54,8 +70,31 @@ CREATE_TABLES_POSTGRES = [
         is_active INT NOT NULL DEFAULT 1
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS user_profiles (
+        user_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT UNIQUE NOT NULL,
+        phone TEXT,
+        place TEXT,
+        profile_image_url TEXT,
+        created_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        created_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_telemetry_node_time ON telemetry_hourly (node_id, timestamp_utc DESC)",
-    "CREATE INDEX IF NOT EXISTS idx_alerts_node ON alerts (node_id, timestamp_utc DESC)"
+    "CREATE INDEX IF NOT EXISTS idx_telemetry_session ON telemetry_hourly (session_id, id ASC)",
+    "CREATE INDEX IF NOT EXISTS idx_alerts_node ON alerts (node_id, timestamp_utc DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_alerts_session ON alerts (session_id)"
 ]
 
 CREATE_TABLES_SQLITE = [
@@ -77,6 +116,7 @@ CREATE_TABLES_SQLITE = [
     """
     CREATE TABLE IF NOT EXISTS telemetry_hourly (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT,
         node_id TEXT,
         timestamp_utc TEXT,
         display_time TEXT,
@@ -86,19 +126,34 @@ CREATE_TABLES_SQLITE = [
         ai_score REAL,
         pressure REAL,
         gas_resistance REAL,
-        status TEXT
+        status TEXT,
+        source TEXT DEFAULT 'demo'
     )
     """,
     """
     CREATE TABLE IF NOT EXISTS alerts (
         id TEXT PRIMARY KEY,
+        session_id TEXT,
         node_id TEXT,
         severity TEXT,
         title TEXT,
         detail TEXT,
         timestamp_utc TEXT,
         is_acknowledged INT DEFAULT 0,
-        operator_note TEXT
+        operator_note TEXT,
+        source TEXT DEFAULT 'demo'
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS demo_sessions (
+        session_id TEXT PRIMARY KEY,
+        node_id TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        time_scale REAL NOT NULL DEFAULT 120.0,
+        status TEXT NOT NULL DEFAULT 'active',
+        phase TEXT NOT NULL DEFAULT 'phase1_healthy',
+        alerts_fired TEXT NOT NULL DEFAULT '[]',
+        mode TEXT NOT NULL DEFAULT 'demo'
     )
     """,
     """
@@ -109,5 +164,28 @@ CREATE_TABLES_SQLITE = [
         role TEXT NOT NULL,
         is_active INT NOT NULL DEFAULT 1
     )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_profiles (
+        user_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT UNIQUE NOT NULL,
+        phone TEXT,
+        place TEXT,
+        profile_image_url TEXT,
+        created_at TEXT,
+        updated_at TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        created_at TEXT,
+        expires_at TEXT
+    )
     """
 ]
+
+

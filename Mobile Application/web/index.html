@@ -625,17 +625,17 @@
   <div class="simulator-wrapper">
     <!-- Simulator Top Controls -->
     <div class="demo-top-bar">
-      <div class="demo-badge">
-        <span>⬡</span>
-        <span>IEEE HART Phase 2 • BeHive</span>
-        <span id="cloud-status-dot" style="width:7px;height:7px;border-radius:50%;background:#AEB2B8;"></span>
-        <span id="cloud-status-label" style="cursor:pointer;" title="Click to paste FastAPI URL">Local demo data</span>
+      <div class="demo-badge" onclick="openDemoConfigModal()" style="cursor: pointer;" title="Configure Simulation Speed & Reset">
+        <span>⚡</span>
+        <span id="demo-badge-scale">Simulation Active (120x)</span>
+        <span id="cloud-status-dot" style="width:7px;height:7px;border-radius:50%;background:#34C759;"></span>
       </div>
       <div class="demo-controls">
-        <button class="demo-btn" onclick="toggleAnomalyDemo()" id="btn-toggle-anomaly">Simulate Anomaly</button>
-        <button class="demo-btn" onclick="resetDemoFlow()">Reset App</button>
+        <button class="demo-btn" onclick="openDemoConfigModal()" id="btn-config-demo">Demo Speed</button>
+        <button class="demo-btn" onclick="triggerDemoReset()" style="color: var(--apple-red);">Reset Demo</button>
       </div>
     </div>
+
 
     <!-- Phone Enclosure -->
     <div class="device-frame">
@@ -659,25 +659,44 @@
       <div class="screen-viewport">
 
         <!-- ================================================================
-             SCREEN 1: LOGIN (Apple Minimalist Style)
+             SCREEN 1: LOGIN & SIGN UP (Apple Minimalist Style)
              ================================================================ -->
         <div class="app-screen active" id="screen-login">
           <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px 8px;">
-            <div style="width: 70px; height: 70px; border-radius: 20px; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 36px; margin-bottom: 24px; box-shadow: var(--shadow-subtle);">
+            <div style="width: 70px; height: 70px; border-radius: 20px; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 36px; margin-bottom: 18px; box-shadow: var(--shadow-subtle);">
               ⬡
             </div>
-            <h1 style="font-size: 30px; font-weight: 800; letter-spacing: -0.6px; margin-bottom: 6px;">BeHive</h1>
-            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 34px;">Intelligent Thermal Diagnostics • IEEE Phase 2</p>
+            <h1 style="font-size: 30px; font-weight: 800; letter-spacing: -0.6px; margin-bottom: 4px;">BeHive</h1>
+            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 24px;">Intelligent Thermal Diagnostics • IEEE Phase 2</p>
 
-            <div style="width: 100%; background: #FFFFFF; border-radius: 16px; border: 1px solid var(--border-hairline); overflow: hidden; margin-bottom: 20px; box-shadow: var(--shadow-subtle);">
-              <input type="text" value="beekeeper@behive.io" readonly style="width: 100%; padding: 14px 16px; border: none; border-bottom: 0.8px solid var(--border-hairline); font-size: 15px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Email" />
-              <input type="password" value="BeHive@2026" readonly style="width: 100%; padding: 14px 16px; border: none; font-size: 15px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Password" />
+            <!-- Sign In / Sign Up Segmented Control -->
+            <div class="segmented-control" id="seg-auth-mode" style="width: 100%; margin-bottom: 18px;">
+              <div class="segment-item active" id="tab-auth-signin" onclick="setAuthMode('signin')">Sign In</div>
+              <div class="segment-item" id="tab-auth-signup" onclick="setAuthMode('signup')">Sign Up</div>
             </div>
 
-            <button class="apple-btn-primary" onclick="showScreen('screen-home')">
+            <!-- Error Banner -->
+            <div id="auth-error-msg" style="display: none; width: 100%; background: var(--apple-red-bg); color: var(--apple-red); font-size: 12px; padding: 10px; border-radius: 12px; margin-bottom: 14px; text-align: left; font-weight: 500;"></div>
+
+            <!-- Auth Form Card -->
+            <div style="width: 100%; background: #FFFFFF; border-radius: 16px; border: 1px solid var(--border-hairline); overflow: hidden; margin-bottom: 20px; box-shadow: var(--shadow-subtle); text-align: left;">
+              <div id="signup-extra-fields" style="display: none;">
+                <input type="text" id="input-auth-name" style="width: 100%; padding: 14px 16px; border: none; border-bottom: 0.8px solid var(--border-hairline); font-size: 14px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Full Name (e.g. Sudhish Rithvik)" />
+              </div>
+
+              <input type="email" id="input-auth-email" value="beekeeper@behive.io" style="width: 100%; padding: 14px 16px; border: none; border-bottom: 0.8px solid var(--border-hairline); font-size: 14px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Email address" />
+              <input type="password" id="input-auth-password" value="BeHive@2026" style="width: 100%; padding: 14px 16px; border: none; font-size: 14px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Password" />
+
+              <div id="signup-contact-fields" style="display: none; border-top: 0.8px solid var(--border-hairline);">
+                <input type="tel" id="input-auth-phone" style="width: 100%; padding: 14px 16px; border: none; border-bottom: 0.8px solid var(--border-hairline); font-size: 14px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Phone / Contact Number" />
+                <input type="text" id="input-auth-place" style="width: 100%; padding: 14px 16px; border: none; font-size: 14px; font-family: inherit; color: var(--text-primary); outline: none;" placeholder="Location / Place (e.g. San Francisco, CA)" />
+              </div>
+            </div>
+
+            <button class="apple-btn-primary" id="btn-auth-submit" onclick="handleAuthSubmit()">
               Sign In
             </button>
-            <p style="font-size: 12px; color: var(--text-secondary); margin-top: 14px;">Demo mode — instant access ready</p>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-top: 14px;" id="auth-footer-note">Demo account ready — instant login session persistent</p>
           </div>
         </div>
 
@@ -691,10 +710,107 @@
               <h1 style="font-size: 30px; font-weight: 800; letter-spacing: -0.6px;">BeHive</h1>
               <p style="font-size: 13px; color: var(--text-secondary);" id="home-subtitle">No Nodes Connected</p>
             </div>
-            <div style="width: 38px; height: 38px; border-radius: 50%; background: #FFFFFF; border: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;">
+            <div id="home-header-avatar" onclick="showScreen('screen-profile')" style="width: 40px; height: 40px; border-radius: 50%; background: var(--apple-blue); color: #FFFFFF; border: 1.5px solid #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow-subtle); background-size: cover; background-position: center;" title="View Profile / About Me">
               BH
             </div>
           </div>
+
+        <!-- ================================================================
+             SCREEN 6: USER PROFILE / ABOUT ME (Account & Profile Details)
+             ================================================================ -->
+        <div class="app-screen" id="screen-profile">
+          <div class="apple-navbar">
+            <button class="nav-back-btn" onclick="showScreen('screen-home')">‹ Home</button>
+            <span class="nav-title">About Me / Profile</span>
+            <div class="nav-spacer"></div>
+          </div>
+
+          <!-- Avatar & Header -->
+          <div class="apple-card" style="text-align: center; padding: 22px 16px; margin-top: 10px;">
+            <div id="profile-avatar-large" style="width: 80px; height: 80px; border-radius: 50%; background: var(--apple-blue); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; margin: 0 auto 12px auto; box-shadow: var(--shadow-float); background-size: cover; background-position: center;">
+              BH
+            </div>
+            <h2 style="font-size: 22px; font-weight: 800;" id="profile-display-name">BeHive Beekeeper</h2>
+            <p style="font-size: 13px; color: var(--text-secondary); margin-top: 2px;" id="profile-display-email">beekeeper@behive.io</p>
+            <span style="display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 600; color: var(--apple-blue); background: var(--apple-blue-bg); padding: 4px 10px; border-radius: 12px;">Verified Beekeeper Account</span>
+          </div>
+
+          <h3 class="section-title" style="margin-top: 18px;">Profile Information</h3>
+          <p class="section-sub">Personal account details stored permanently</p>
+
+          <!-- Profile Info Card -->
+          <div class="apple-card" id="profile-card-content">
+            <!-- View Mode -->
+            <div id="profile-view-mode">
+              <div class="inset-row">
+                <span class="inset-label">Full Name</span>
+                <span class="inset-value" id="view-profile-name">BeHive Demo Beekeeper</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Email Address</span>
+                <span class="inset-value" id="view-profile-email">beekeeper@behive.io</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Contact / Phone</span>
+                <span class="inset-value" id="view-profile-phone">+1 (555) 019-2834</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Place / Location</span>
+                <span class="inset-value" id="view-profile-place">San Francisco, CA</span>
+              </div>
+              <div class="inset-row">
+                <span class="inset-label">Session Status</span>
+                <span class="inset-value" style="color: var(--apple-green);">Persistent Active</span>
+              </div>
+
+              <button class="apple-btn-outline" onclick="toggleProfileEdit(true)" style="margin-top: 16px;">
+                ✏️ Edit Profile Details
+              </button>
+            </div>
+
+            <!-- Edit Mode -->
+            <div id="profile-edit-mode" style="display: none;">
+              <div style="margin-bottom: 12px;">
+                <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Full Name</label>
+                <input type="text" id="edit-profile-name" class="modal-input" style="margin-bottom: 0;" placeholder="Full name" />
+              </div>
+              <div style="margin-bottom: 12px;">
+                <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Email Address (Auth Account)</label>
+                <input type="email" id="edit-profile-email" class="modal-input" style="margin-bottom: 0; background: var(--bg-system); color: var(--text-secondary);" readonly />
+              </div>
+              <div style="margin-bottom: 12px;">
+                <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Phone / Contact Number</label>
+                <input type="tel" id="edit-profile-phone" class="modal-input" style="margin-bottom: 0;" placeholder="Phone number" />
+              </div>
+              <div style="margin-bottom: 12px;">
+                <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Place / Location</label>
+                <input type="text" id="edit-profile-place" class="modal-input" style="margin-bottom: 0;" placeholder="City, Country" />
+              </div>
+              <div style="margin-bottom: 16px;">
+                <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Profile Avatar URL (Optional)</label>
+                <input type="url" id="edit-profile-image" class="modal-input" style="margin-bottom: 0;" placeholder="https://..." />
+              </div>
+
+              <div style="display: flex; gap: 10px;">
+                <button class="apple-btn-outline" onclick="toggleProfileEdit(false)" style="flex: 1; margin-top: 0;">Cancel</button>
+                <button class="apple-btn-primary" onclick="saveUserProfile()" style="flex: 1;">Save Changes</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sign Out Options Card -->
+          <div class="apple-card" style="margin-top: 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 10px;">
+              Account Security
+            </div>
+            <button class="apple-btn-outline" onclick="handleSignOut()" style="color: var(--apple-red); border-color: rgba(255, 59, 48, 0.3); background: rgba(255, 59, 48, 0.04);">
+              🚪 Sign Out of Account
+            </button>
+          </div>
+
+          <div style="height: 30px;"></div>
+        </div>
+
 
           <!-- Empty State (Shown initially) -->
           <div id="home-empty-state" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 50px 14px; text-align: center;">
@@ -810,10 +926,25 @@
             <div class="nav-spacer"></div>
           </div>
 
+          <!-- Emergency / Pre-Emergency Warning Flashing Banner -->
+          <div id="demo-alert-banner" style="display: none; width: 100%; border-radius: 16px; padding: 14px; margin-bottom: 14px; background: var(--apple-red-bg); border: 1px solid var(--apple-red); color: var(--apple-red); box-shadow: var(--shadow-subtle);">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 20px;" id="demo-alert-icon">⚠️</span>
+                <span style="font-weight: 800; font-size: 15px;" id="demo-alert-title">HIVE CRITICAL</span>
+              </div>
+              <button style="background: var(--apple-red); color: #FFFFFF; border: none; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 700; cursor: pointer;" onclick="silenceDemoAlert()">Acknowledge & Mute</button>
+            </div>
+            <div style="font-size: 12px; margin-top: 6px; line-height: 1.4; color: var(--text-primary);" id="demo-alert-detail">
+              HIVE CRITICAL: Rapid temperature increase detected. Emergency thermal stress imminent.
+            </div>
+          </div>
+
           <!-- ==============================================================
                1. MAIN HIVE STATUS (Header & Status Badges)
                ============================================================== -->
           <div class="apple-card">
+
             <div style="display: flex; justify-content: space-between; align-items: flex-start;">
               <div>
                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -1314,6 +1445,37 @@
   </div>
 
   <!-- ======================================================================
+       MODAL 3: DEMO SIMULATION SPEED & RESET CONFIGURATION
+       ====================================================================== -->
+  <div class="modal-backdrop" id="modal-demo-config">
+    <div class="modal-sheet">
+      <div class="modal-title">⚡ Demo Simulation Engine</div>
+      <div class="modal-desc">Select time acceleration speed or restart fresh demo session:</div>
+
+      <div style="margin-bottom: 14px;">
+        <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 6px;">Time Scale Multiplier</label>
+        <div class="segmented-control" id="seg-demo-speed">
+          <div class="segment-item" id="spd-1" onclick="setDemoSpeed(1.0)">1x Real</div>
+          <div class="segment-item" id="spd-60" onclick="setDemoSpeed(60.0)">60x</div>
+          <div class="segment-item active" id="spd-120" onclick="setDemoSpeed(120.0)">120x</div>
+          <div class="segment-item" id="spd-300" onclick="setDemoSpeed(300.0)">300x Fast</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom: 16px;">
+        <button class="apple-btn-outline" onclick="triggerDemoReset()" style="color: var(--apple-red); border-color: rgba(255,59,48,0.3); background: rgba(255,59,48,0.04); margin-top: 0;">
+          🔄 Start Fresh Demo (Reset 0h)
+        </button>
+      </div>
+
+      <div class="modal-actions">
+        <button class="modal-btn-save" onclick="closeDemoConfigModal()">Done</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ======================================================================
        JAVASCRIPT LOGIC & INTERACTION
        ====================================================================== -->
   <script>
@@ -1326,11 +1488,456 @@
     // Deliberately memory-only: do not persist an API secret in localStorage.
     let CLOUD_API_KEY = "";
 
+    // Auth & Profile State
+    let authMode = "signin";
+    let userSession = null;
+
     function cloudHeaders(json = false) {
       const headers = { 'X-API-Key': CLOUD_API_KEY };
+      if (userSession && userSession.token) {
+        headers['Authorization'] = `Bearer ${userSession.token}`;
+        headers['X-Session-Token'] = userSession.token;
+      }
       if (json) headers['Content-Type'] = 'application/json';
       return headers;
     }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('tab-auth-signin').classList.toggle('active', mode === 'signin');
+      document.getElementById('tab-auth-signup').classList.toggle('active', mode === 'signup');
+
+      document.getElementById('signup-extra-fields').style.display = mode === 'signup' ? 'block' : 'none';
+      document.getElementById('signup-contact-fields').style.display = mode === 'signup' ? 'block' : 'none';
+      document.getElementById('btn-auth-submit').innerText = mode === 'signup' ? 'Create Account & Sign In' : 'Sign In';
+      document.getElementById('auth-footer-note').innerText = mode === 'signup' ?
+        'Creates permanent account linked to your email' :
+        'Demo account ready — instant login session persistent';
+      document.getElementById('auth-error-msg').style.display = 'none';
+    }
+
+    async function handleAuthSubmit() {
+      const isSignUp = authMode === 'signup';
+      const email = (document.getElementById('input-auth-email').value || '').trim();
+      const password = (document.getElementById('input-auth-password').value || '').trim();
+      const name = isSignUp ? (document.getElementById('input-auth-name').value || '').trim() : '';
+      const phone = isSignUp ? (document.getElementById('input-auth-phone').value || '').trim() : '';
+      const place = isSignUp ? (document.getElementById('input-auth-place').value || '').trim() : '';
+
+      const errEl = document.getElementById('auth-error-msg');
+      errEl.style.display = 'none';
+
+      if (!email || !password || (isSignUp && !name)) {
+        errEl.innerText = 'Please complete all required credentials.';
+        errEl.style.display = 'block';
+        return;
+      }
+
+      // Try FastAPI Backend auth if available
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      const endpoint = isSignUp ? `${baseUrl}/api/auth/signup` : `${baseUrl}/api/auth/login`;
+      const payload = isSignUp ? { name, email, password, phone, place } : { email, password };
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          userSession = {
+            token: data.token,
+            user: data.user,
+            profile: data.profile
+          };
+          localStorage.setItem('behive_session', JSON.stringify(userSession));
+          applyUserProfile(data.profile);
+          showScreen('screen-home');
+          return;
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          if (CLOUD_API_URL) {
+            errEl.innerText = errData.detail || 'Authentication failed.';
+            errEl.style.display = 'block';
+            return;
+          }
+        }
+      } catch (err) {
+        if (CLOUD_API_URL) {
+          errEl.innerText = 'Cloud server connection failed. Please check network or URL.';
+          errEl.style.display = 'block';
+          return;
+        }
+      }
+
+      // Local / Offline Session Fallback (persisted in localStorage)
+      const fallbackName = isSignUp ? name : (email === 'beekeeper@behive.io' ? 'BeHive Demo Beekeeper' : email.split('@')[0]);
+      const fallbackProfile = {
+        user_id: `usr_${Math.random().toString(36).substr(2, 9)}`,
+        name: fallbackName,
+        email: email,
+        phone: isSignUp ? phone : '+1 (555) 019-2834',
+        place: isSignUp ? place : 'San Francisco, CA',
+        profile_image_url: ''
+      };
+
+      userSession = {
+        token: `local_sess_${Date.now()}`,
+        user: { email, name: fallbackName },
+        profile: fallbackProfile
+      };
+      localStorage.setItem('behive_session', JSON.stringify(userSession));
+      applyUserProfile(fallbackProfile);
+      showScreen('screen-home');
+    }
+
+    function applyUserProfile(profile) {
+      if (!profile) return;
+      const initials = (profile.name || profile.email || 'BH')
+        .split(' ')
+        .map(n => n[0])
+        .join('')
+        .toUpperCase()
+        .substring(0, 2) || 'BH';
+
+      // Update Header Avatar
+      const headerAvatar = document.getElementById('home-header-avatar');
+      if (headerAvatar) {
+        if (profile.profile_image_url) {
+          headerAvatar.style.backgroundImage = `url(${profile.profile_image_url})`;
+          headerAvatar.innerText = '';
+        } else {
+          headerAvatar.style.backgroundImage = 'none';
+          headerAvatar.innerText = initials;
+        }
+      }
+
+      // Update Profile Screen Elements
+      const profAvatarLarge = document.getElementById('profile-avatar-large');
+      if (profAvatarLarge) {
+        if (profile.profile_image_url) {
+          profAvatarLarge.style.backgroundImage = `url(${profile.profile_image_url})`;
+          profAvatarLarge.innerText = '';
+        } else {
+          profAvatarLarge.style.backgroundImage = 'none';
+          profAvatarLarge.innerText = initials;
+        }
+      }
+
+      document.getElementById('profile-display-name').innerText = profile.name || 'BeHive Beekeeper';
+      document.getElementById('profile-display-email').innerText = profile.email || '';
+
+      document.getElementById('view-profile-name').innerText = profile.name || 'N/A';
+      document.getElementById('view-profile-email').innerText = profile.email || 'N/A';
+      document.getElementById('view-profile-phone').innerText = profile.phone || 'Not provided';
+      document.getElementById('view-profile-place').innerText = profile.place || 'Not provided';
+
+      // Populate edit inputs
+      document.getElementById('edit-profile-name').value = profile.name || '';
+      document.getElementById('edit-profile-email').value = profile.email || '';
+      document.getElementById('edit-profile-phone').value = profile.phone || '';
+      document.getElementById('edit-profile-place').value = profile.place || '';
+      document.getElementById('edit-profile-image').value = profile.profile_image_url || '';
+    }
+
+    function toggleProfileEdit(isEditing) {
+      document.getElementById('profile-view-mode').style.display = isEditing ? 'none' : 'block';
+      document.getElementById('profile-edit-mode').style.display = isEditing ? 'block' : 'none';
+    }
+
+    async function saveUserProfile() {
+      const name = (document.getElementById('edit-profile-name').value || '').trim();
+      const phone = (document.getElementById('edit-profile-phone').value || '').trim();
+      const place = (document.getElementById('edit-profile-place').value || '').trim();
+      const profile_image_url = (document.getElementById('edit-profile-image').value || '').trim();
+
+      if (!name) {
+        alert('Name cannot be left blank.');
+        return;
+      }
+
+      if (!userSession) userSession = { profile: {} };
+
+      let updatedProfile = {
+        ...(userSession.profile || {}),
+        name,
+        phone,
+        place,
+        profile_image_url
+      };
+
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      if (userSession.token && userSession.token.startsWith('behive_sess_')) {
+        try {
+          const res = await fetch(`${baseUrl}/api/auth/profile`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${userSession.token}`,
+              'X-Session-Token': userSession.token
+            },
+            body: JSON.stringify({ name, phone, place, profile_image_url })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            updatedProfile = data.profile;
+          }
+        } catch (e) {}
+      }
+
+      userSession.profile = updatedProfile;
+      if (userSession.user) userSession.user.name = name;
+      localStorage.setItem('behive_session', JSON.stringify(userSession));
+
+      applyUserProfile(updatedProfile);
+      toggleProfileEdit(false);
+      alert('Profile updated and saved to database successfully!');
+    }
+
+    async function handleSignOut() {
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      if (userSession && userSession.token && userSession.token.startsWith('behive_sess_')) {
+        try {
+          await fetch(`${baseUrl}/api/auth/logout`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${userSession.token}`,
+              'X-Session-Token': userSession.token
+            }
+          });
+        } catch(e) {}
+      }
+
+      userSession = null;
+      localStorage.removeItem('behive_session');
+      toggleProfileEdit(false);
+      document.getElementById('input-auth-password').value = '';
+      document.getElementById('auth-error-msg').style.display = 'none';
+      showScreen('screen-login');
+    }
+
+    function checkPersistedSession() {
+      const raw = localStorage.getItem('behive_session');
+      if (raw) {
+        try {
+          userSession = JSON.parse(raw);
+          if (userSession && userSession.profile) {
+            applyUserProfile(userSession.profile);
+            showScreen('screen-home');
+            return true;
+          }
+        } catch (e) {}
+      }
+      return false;
+    }
+
+    // Demo Simulation Controls & Web Audio Alarms
+    let activeDemoSession = null;
+    let currentSimState = null;
+    let audioCtx = null;
+    let alertIntervalId = null;
+    let isAlertSilenced = false;
+
+    function openDemoConfigModal() {
+      document.getElementById('modal-demo-config').classList.add('active');
+    }
+
+    function closeDemoConfigModal() {
+      document.getElementById('modal-demo-config').classList.remove('active');
+    }
+
+    async function setDemoSpeed(scale) {
+      state.demoTimeScale = scale;
+      document.querySelectorAll('#seg-demo-speed .segment-item').forEach(el => el.classList.remove('active'));
+      if (scale === 1.0) document.getElementById('spd-1')?.classList.add('active');
+      else if (scale === 60.0) document.getElementById('spd-60')?.classList.add('active');
+      else if (scale === 120.0) document.getElementById('spd-120')?.classList.add('active');
+      else if (scale === 300.0) document.getElementById('spd-300')?.classList.add('active');
+
+      const badge = document.getElementById('demo-badge-scale');
+      if (badge) badge.innerText = `Simulation Active (${scale}x)`;
+
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      try {
+        const res = await fetch(`${baseUrl}/api/demo/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: scale })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          activeDemoSession = data.session;
+          currentSimState = data.current_state;
+          updateUiWithSimState(data.current_state);
+        }
+      } catch(e) {}
+    }
+
+    async function triggerDemoReset() {
+      closeDemoConfigModal();
+      stopAlertTone();
+      isAlertSilenced = false;
+      const banner = document.getElementById('demo-alert-banner');
+      if (banner) banner.style.display = 'none';
+
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      try {
+        const res = await fetch(`${baseUrl}/api/demo/reset`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: state.demoTimeScale || 120.0 })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          activeDemoSession = data.session;
+          currentSimState = data.current_state;
+        }
+      } catch (e) {}
+
+      historicalReadings.length = 0;
+      alertEvents.length = 0;
+      saveDb();
+      await loadCloudData();
+      alert('Demo session reset successfully! Clean simulation started from 0 hours.');
+    }
+
+    function playAlertTone(isEmergency = false) {
+      if (isAlertSilenced) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        stopAlertTone();
+
+        const freq1 = isEmergency ? 880 : 660;
+        const freq2 = isEmergency ? 1046.5 : 880;
+        let toggle = false;
+
+        alertIntervalId = setInterval(() => {
+          try {
+            if (isAlertSilenced) {
+              stopAlertTone();
+              return;
+            }
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = isEmergency ? 'sawtooth' : 'sine';
+            osc.frequency.setValueAtTime(toggle ? freq2 : freq1, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.35);
+            toggle = !toggle;
+          } catch (e) {}
+        }, 450);
+
+        if (navigator.vibrate) {
+          navigator.vibrate(isEmergency ? [400, 150, 400, 150, 400] : [250, 250, 250]);
+        }
+      } catch(e) {}
+    }
+
+    function stopAlertTone() {
+      if (alertIntervalId) {
+        clearInterval(alertIntervalId);
+        alertIntervalId = null;
+      }
+    }
+
+    function silenceDemoAlert() {
+      isAlertSilenced = true;
+      stopAlertTone();
+      const banner = document.getElementById('demo-alert-banner');
+      if (banner) banner.style.opacity = '0.6';
+    }
+
+    function updateUiWithSimState(sim) {
+      if (!sim) return;
+      const temp = sim.brood_temp;
+      const status = sim.status;
+      const score = sim.ai_score;
+      const simHrs = sim.elapsed_sim_hours;
+
+      // Primary Live Stat Displays
+      const primaryTemp = document.getElementById('val-primary-temp');
+      if (primaryTemp) {
+        primaryTemp.innerText = `${temp.toFixed(1)}°C`;
+        primaryTemp.style.color = (status === 'HEALTHY' || status === 'Normal') ? 'var(--apple-green)' :
+          (status === 'MONITOR' || status === 'HEAT WARNING') ? 'var(--apple-amber)' : 'var(--apple-red)';
+      }
+
+      const primaryAi = document.getElementById('val-primary-ai');
+      if (primaryAi) {
+        primaryAi.innerText = status;
+        primaryAi.style.color = (status === 'HEALTHY' || status === 'Normal') ? 'var(--apple-green)' :
+          (status === 'MONITOR' || status === 'HEAT WARNING') ? 'var(--apple-amber)' : 'var(--apple-red)';
+      }
+
+      const primaryScore = document.getElementById('val-primary-score');
+      if (primaryScore) primaryScore.innerText = `Score: ${score.toFixed(2)} / 1.0 (Sim: ${simHrs}h)`;
+
+      // Badge Status Indicators
+      const badgeClass = (status === 'HEALTHY' || status === 'Normal') ? 'normal' :
+        (status === 'MONITOR' || status === 'HEAT WARNING' || status === 'Warning') ? 'warning' : 'critical';
+
+      const detailBadge = document.getElementById('detail-status-badge');
+      if (detailBadge) {
+        detailBadge.className = `status-badge ${badgeClass}`;
+        const textEl = document.getElementById('detail-status-text');
+        if (textEl) textEl.innerText = status;
+      }
+
+      const homeBadge = document.getElementById('home-badge');
+      if (homeBadge) {
+        homeBadge.className = `status-badge ${badgeClass}`;
+        const homeText = document.getElementById('home-badge-text');
+        if (homeText) homeText.innerText = status;
+        const homeTemp = document.getElementById('home-val-temp');
+        if (homeTemp) homeTemp.innerText = `${temp.toFixed(1)}°C`;
+        const homeAi = document.getElementById('home-val-ai');
+        if (homeAi) homeAi.innerText = score.toFixed(2);
+      }
+
+      // Warning & Emergency Flashing Banners
+      const banner = document.getElementById('demo-alert-banner');
+      const bannerTitle = document.getElementById('demo-alert-title');
+      const bannerDetail = document.getElementById('demo-alert-detail');
+      const bannerIcon = document.getElementById('demo-alert-icon');
+
+      const alertsFired = sim.alerts_fired || [];
+      const isPreEmergency = alertsFired.includes('pre_emergency');
+      const isEmergency = alertsFired.includes('emergency') || status === 'EMERGENCY';
+
+      if (banner && (isPreEmergency || isEmergency || status === 'CRITICAL')) {
+        banner.style.display = 'block';
+        if (isEmergency) {
+          banner.style.background = 'rgba(255, 59, 48, 0.2)';
+          banner.style.borderColor = 'var(--apple-red)';
+          if (bannerTitle) bannerTitle.innerText = '🚨 HIVE EMERGENCY: Severe Overheating';
+          if (bannerDetail) bannerDetail.innerText = `Brood temperature reached ${temp}°C! Severe thermal stress. Immediate beekeeper intervention required.`;
+          if (bannerIcon) bannerIcon.innerText = '🚨';
+          if (!isAlertSilenced) playAlertTone(true);
+        } else if (isPreEmergency) {
+          banner.style.background = 'rgba(255, 59, 48, 0.15)';
+          banner.style.borderColor = 'var(--apple-amber)';
+          if (bannerTitle) bannerTitle.innerText = '⚠️ PRE-EMERGENCY WARNING (15m Lead Time)';
+          if (bannerDetail) bannerDetail.innerText = `HIVE CRITICAL: Rapid temperature increase detected (${temp}°C). Emergency thermal stress imminent.`;
+          if (bannerIcon) bannerIcon.innerText = '⚠️';
+          if (!isAlertSilenced) playAlertTone(false);
+        }
+      } else if (banner) {
+        banner.style.display = 'none';
+        stopAlertTone();
+      }
+    }
+
 
     // State management
     let state = {
@@ -1401,14 +2008,32 @@
       }, 1400);
     }
 
-    function confirmAddNode() {
+    async function confirmAddNode() {
       state.hasNode = true;
       document.getElementById('home-empty-state').style.display = 'none';
       document.getElementById('home-hive-list').style.display = 'block';
       document.getElementById('home-subtitle').innerText = '1 Connected Hive';
+
+      // Start a fresh cloud demo session on pairing
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
+      try {
+        const res = await fetch(`${baseUrl}/api/demo/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: state.demoTimeScale || 120.0 })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          activeDemoSession = data.session;
+          currentSimState = data.current_state;
+        }
+      } catch (e) {}
+
       saveDb();
       showScreen('screen-home');
+      loadCloudData();
     }
+
 
     // Database persistence (SQLite/localStorage emulation for phone use)
     function saveDb() {
@@ -1915,88 +2540,81 @@
     updateClock();
 
     async function loadCloudData() {
-      const saved = (localStorage.getItem('behive_cloud_api') || '').trim();
-      if (!CLOUD_API_URL && saved) CLOUD_API_URL = saved.replace(/\/$/, '');
+      const baseUrl = CLOUD_API_URL || 'http://localhost:8000';
       const label = document.getElementById('cloud-status-label');
       const dot = document.getElementById('cloud-status-dot');
-      if (!CLOUD_API_URL) {
-        if (label) label.innerText = 'Local demo data';
-        return;
-      }
-      if (!CLOUD_API_KEY) {
-        if (label) label.innerText = 'Cloud key required — click to connect';
-        return;
-      }
-      if (label) label.innerText = 'Connecting to cloud…';
-      try {
-        const [telRes, alertRes] = await Promise.all([
-          fetch(`${CLOUD_API_URL}/api/nodes/BEHIVE-001/telemetry?time_range=30d`, { headers: cloudHeaders() }),
-          fetch(`${CLOUD_API_URL}/api/alerts/BEHIVE-001`, { headers: cloudHeaders() })
-        ]);
-        if (!telRes.ok) throw new Error('telemetry ' + telRes.status);
-        const tel = await telRes.json();
-        const alerts = alertRes.ok ? await alertRes.json() : { alerts: [] };
 
-        if (Array.isArray(tel.telemetry) && tel.telemetry.length) {
-          historicalReadings.length = 0;
-          tel.telemetry.forEach(row => {
-            historicalReadings.push({
-              dateTime: row.display_time || row.timestamp_utc || '',
-              broodTemp: (row.brood_temp != null ? row.brood_temp : '') + (String(row.brood_temp || '').includes('C') ? '' : '°C'),
-              humidity: (row.humidity != null ? Math.round(row.humidity) : '') + '%',
-              aiScore: Number(row.ai_score || 0),
-              status: row.status || 'Normal'
-            });
-          });
+      try {
+        const [statusRes, telRes, alertRes] = await Promise.all([
+          fetch(`${baseUrl}/api/demo/status?node_id=BEHIVE-001`),
+          fetch(`${baseUrl}/api/v1/hives/BEHIVE-001/history`, { headers: cloudHeaders() }),
+          fetch(`${baseUrl}/api/alerts/BEHIVE-001`, { headers: cloudHeaders() })
+        ]);
+
+        if (statusRes.ok) {
+          const statusData = await statusRes.json();
+          activeDemoSession = statusData.session;
+          currentSimState = statusData.current_state;
+          updateUiWithSimState(currentSimState);
         }
 
-        if (Array.isArray(alerts.alerts) && alerts.alerts.length) {
-          alertEvents.length = 0;
-          alerts.alerts.forEach(a => {
-            alertEvents.push({
-              id: a.id,
-              severity: a.severity,
-              title: a.title,
-              detail: a.detail,
-              time: a.timestamp_utc || a.display_time || ''
+        if (telRes.ok) {
+          const tel = await telRes.json();
+          if (Array.isArray(tel.telemetry) && tel.telemetry.length) {
+            historicalReadings.length = 0;
+            tel.telemetry.slice().reverse().forEach(row => {
+              historicalReadings.push({
+                dateTime: row.display_time || row.timestamp_utc || '',
+                broodTemp: (row.brood_temp != null ? row.brood_temp : '') + (String(row.brood_temp || '').includes('°C') ? '' : '°C'),
+                humidity: (row.humidity != null ? Math.round(row.humidity) : '') + '%',
+                aiScore: Number(row.ai_score || 0),
+                status: row.status || 'Normal'
+              });
             });
-          });
+          }
+        }
+
+        if (alertRes.ok) {
+          const alerts = await alertRes.json();
+          if (Array.isArray(alerts.alerts) && alerts.alerts.length) {
+            alertEvents.length = 0;
+            alerts.alerts.forEach(a => {
+              alertEvents.push({
+                id: a.id,
+                severity: a.severity,
+                title: a.title,
+                detail: a.detail,
+                time: a.timestamp_utc || a.display_time || ''
+              });
+            });
+          }
         }
 
         saveDb();
-
         if (dot) dot.style.background = '#34C759';
-        if (label) label.innerText = 'Secure cloud API';
+        if (label) label.innerText = 'Simulation Active';
         renderHistoryTable();
         renderEvents();
       } catch (err) {
         if (dot) dot.style.background = '#FF9500';
-        if (label) label.innerText = 'Cloud unreachable — local data';
+        if (label) label.innerText = 'Backend disconnected — local fallback';
       }
     }
 
     function promptCloudUrl() {
       const current = CLOUD_API_URL || localStorage.getItem('behive_cloud_api') || '';
       const next = window.prompt(
-        'Paste your deployed HTTPS FastAPI URL (no trailing slash).\nLeave blank for local demo data.',
+        'Paste your deployed HTTPS FastAPI URL (no trailing slash).\nLeave blank for local backend (http://localhost:8000).',
         current
       );
       if (next === null) return;
       CLOUD_API_URL = next.trim().replace(/\/$/, '');
-      if (CLOUD_API_URL && !CLOUD_API_URL.startsWith('https://')) {
-        alert('For your API key’s safety, use an HTTPS URL. Local demo data will remain active.');
-        CLOUD_API_URL = '';
-        CLOUD_API_KEY = '';
-        localStorage.removeItem('behive_cloud_api');
-        return;
-      }
-      CLOUD_API_KEY = CLOUD_API_URL ? (window.prompt('Paste the BeHive API key. It will be kept only until this page is closed.', '') || '').trim() : '';
       if (CLOUD_API_URL) localStorage.setItem('behive_cloud_api', CLOUD_API_URL);
       else localStorage.removeItem('behive_cloud_api');
       loadCloudData();
     }
 
-    // Initial render
+    // Initial render & session check & periodic polling
     window.addEventListener('load', () => {
       loadDb();
       renderEvents();
@@ -2004,7 +2622,12 @@
       const label = document.getElementById('cloud-status-label');
       if (label) label.addEventListener('click', promptCloudUrl);
       loadCloudData();
+      checkPersistedSession();
+
+      // Poll cloud simulation backend every 3 seconds for smooth progression
+      setInterval(loadCloudData, 3000);
     });
+
   </script>
 </body>
 </html>

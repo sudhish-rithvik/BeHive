@@ -3,8 +3,10 @@ import io
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 from ..schemas.telemetry_schemas import AckRequest
 from ..services.database import get_db, single_p, since_expr, as_dict, require_api_key, USE_POSTGRES
+from ..services.demo_simulation_service import DemoSimulationEngine
 
 try:
     from ...ml.beehive_forecast_ai import beehive_ai
@@ -13,10 +15,59 @@ except ImportError:
 
 router = APIRouter(tags=["Mobile & Web APIs"])
 
+class DemoStartRequest(BaseModel):
+    node_id: Optional[str] = "BEHIVE-001"
+    time_scale: Optional[float] = 120.0
+
+class DemoConfigRequest(BaseModel):
+    node_id: Optional[str] = "BEHIVE-001"
+    time_scale: float
+
+@router.post("/api/demo/start")
+def start_demo(req: DemoStartRequest = DemoStartRequest()):
+    """Start a fresh demo session for a newly paired node."""
+    node_id = req.node_id or "BEHIVE-001"
+    time_scale = req.time_scale or 120.0
+    session = DemoSimulationEngine.reset_demo_session(node_id=node_id, time_scale=time_scale)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "status": "success",
+        "message": "Fresh demo session initialized",
+        "session": session,
+        "current_state": state
+    }
+
+@router.post("/api/demo/reset")
+def reset_demo(req: DemoStartRequest = DemoStartRequest()):
+    """Reset active demo session and start clean timeline."""
+    return start_demo(req)
+
+@router.get("/api/demo/status")
+def get_demo_status(node_id: str = Query("BEHIVE-001")):
+    """Get active demo session status, time progression, and current readings."""
+    session = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "session": session,
+        "current_state": state
+    }
+
+@router.post("/api/demo/config")
+def update_demo_config(req: DemoConfigRequest):
+    """Update time scale or simulation parameters."""
+    session = DemoSimulationEngine.update_session_time_scale(node_id=req.node_id or "BEHIVE-001", time_scale=req.time_scale)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=req.node_id or "BEHIVE-001")
+    return {
+        "status": "success",
+        "session": session,
+        "current_state": state
+    }
+
 @router.get("/api/v1/hives", dependencies=[Depends(require_api_key)])
 @router.get("/api/nodes", dependencies=[Depends(require_api_key)])
 def list_hives():
     """List all monitored hives/nodes."""
+    DemoSimulationEngine.catch_up_simulation("BEHIVE-001")
     with get_db() as (conn, cur):
         cur.execute("SELECT * FROM nodes")
         rows = [as_dict(r) for r in cur.fetchall()]
@@ -26,22 +77,23 @@ def list_hives():
 def get_hive_latest(hive_id: str):
     """Get latest telemetry and status for a specific hive."""
     p = single_p()
+    state = DemoSimulationEngine.catch_up_simulation(hive_id)
+    session = DemoSimulationEngine.get_or_create_active_session(hive_id)
+
     with get_db() as (conn, cur):
         cur.execute(f"SELECT * FROM nodes WHERE node_id = {p}", [hive_id])
         node = cur.fetchone()
         cur.execute(
-            f"SELECT * FROM telemetry_hourly WHERE node_id = {p} ORDER BY id DESC LIMIT 1",
-            [hive_id]
+            f"SELECT * FROM telemetry_hourly WHERE session_id = {p} ORDER BY id DESC LIMIT 1",
+            [session["session_id"]]
         )
         telemetry = cur.fetchone()
-
-    if not node and not telemetry:
-        raise HTTPException(status_code=404, detail=f"Hive {hive_id} not found")
 
     return {
         "hive_id": hive_id,
         "node": as_dict(node),
-        "latest_telemetry": as_dict(telemetry),
+        "latest_telemetry": as_dict(telemetry) or state,
+        "demo_session": session
     }
 
 @router.get("/api/v1/hives/{hive_id}/history", dependencies=[Depends(require_api_key)])
@@ -49,26 +101,24 @@ def get_hive_latest(hive_id: str):
 def get_telemetry_history(
     hive_id: str,
     time_range: str = Query("24h", pattern="^(1h|6h|24h|7d|30d|all)$"),
-    status: str = Query("All", pattern="^(All|Normal|Warning|Critical)$"),
+    status: str = Query("All", pattern="^(All|Normal|Warning|Critical|HEALTHY|MONITOR|EMERGENCY)$"),
     anomalies_only: bool = False,
     search: Optional[str] = None,
 ):
-    """Return historical telemetry for hive. Supports filtering."""
-    hours_map = {"1h": 1, "6h": 6, "24h": 24, "7d": 168, "30d": 720, "all": 720}
-    limit_h = hours_map.get(time_range, 24)
+    """Return historical telemetry for hive isolated strictly to active session."""
+    DemoSimulationEngine.catch_up_simulation(hive_id)
+    session = DemoSimulationEngine.get_or_create_active_session(hive_id)
+    session_id = session["session_id"]
     p = single_p()
 
-    query = (
-        f"SELECT * FROM telemetry_hourly "
-        f"WHERE node_id = {p} AND timestamp_utc >= {since_expr(limit_h)}"
-    )
-    params: list = [hive_id]
+    query = f"SELECT * FROM telemetry_hourly WHERE session_id = {p}"
+    params: list = [session_id]
 
     if status != "All":
-        query += f" AND status = {p}"
-        params.append(status)
+        query += f" AND (status = {p} OR status = {p})"
+        params.extend([status, status])
     if anomalies_only:
-        query += " AND ai_score >= 0.50"
+        query += " AND ai_score >= 0.40"
     if search:
         query += f" AND (display_time LIKE {p} OR status LIKE {p})"
         params.extend([f"%{search}%", f"%{search}%"])
@@ -82,6 +132,7 @@ def get_telemetry_history(
     return {
         "hive_id": hive_id,
         "node_id": hive_id,
+        "session_id": session_id,
         "time_range": time_range,
         "database": "Supabase PostgreSQL" if USE_POSTGRES else "SQLite",
         "record_count": len(rows),
@@ -96,15 +147,20 @@ def get_hive_anomalies(hive_id: str):
 @router.get("/api/v1/hives/{hive_id}/events", dependencies=[Depends(require_api_key)])
 @router.get("/api/alerts/{hive_id}", dependencies=[Depends(require_api_key)])
 def get_hive_events(hive_id: str):
-    """Get all alerts/events for a hive."""
+    """Get all alerts/events for active hive session."""
+    DemoSimulationEngine.catch_up_simulation(hive_id)
+    session = DemoSimulationEngine.get_or_create_active_session(hive_id)
+    session_id = session["session_id"]
     p = single_p()
+
     with get_db() as (conn, cur):
         cur.execute(
-            f"SELECT * FROM alerts WHERE node_id = {p} ORDER BY timestamp_utc DESC",
-            [hive_id]
+            f"SELECT * FROM alerts WHERE session_id = {p} ORDER BY timestamp_utc DESC",
+            [session_id]
         )
         rows = [as_dict(r) for r in cur.fetchall()]
-    return {"hive_id": hive_id, "node_id": hive_id, "alerts": rows, "events": rows}
+    return {"hive_id": hive_id, "node_id": hive_id, "session_id": session_id, "alerts": rows, "events": rows}
+
 
 @router.get("/api/v1/hives/{hive_id}/environment", dependencies=[Depends(require_api_key)])
 def get_hive_environment(hive_id: str):

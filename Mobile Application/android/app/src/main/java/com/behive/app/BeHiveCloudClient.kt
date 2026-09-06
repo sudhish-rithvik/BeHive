@@ -116,6 +116,25 @@ object BeHiveCloudClient {
         }
     }
 
+    suspend fun startDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 120.0f): JSONObject = withContext(Dispatchers.IO) {
+        post(
+            "/api/demo/start",
+            """{"node_id":${JSONObject.quote(nodeId)},"time_scale":$timeScale}"""
+        )
+    }
+
+    suspend fun resetDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 120.0f): JSONObject = withContext(Dispatchers.IO) {
+        post(
+            "/api/demo/reset",
+            """{"node_id":${JSONObject.quote(nodeId)},"time_scale":$timeScale}"""
+        )
+    }
+
+    suspend fun getDemoStatus(nodeId: String = "BEHIVE-001"): JSONObject = withContext(Dispatchers.IO) {
+        get("/api/demo/status?node_id=${enc(nodeId)}")
+    }
+
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8")
 }
+

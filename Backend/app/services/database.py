@@ -113,8 +113,25 @@ def init_db():
     with get_db() as (conn, cur):
         statements = CREATE_TABLES_POSTGRES if USE_POSTGRES else CREATE_TABLES_SQLITE
         for stmt in statements:
-            cur.execute(stmt)
+            try:
+                cur.execute(stmt)
+            except Exception:
+                pass
         conn.commit()
+
+        # Migrations for existing SQLite/Postgres tables
+        alter_queries = [
+            "ALTER TABLE telemetry_hourly ADD COLUMN session_id TEXT",
+            "ALTER TABLE telemetry_hourly ADD COLUMN source TEXT DEFAULT 'demo'",
+            "ALTER TABLE alerts ADD COLUMN session_id TEXT",
+            "ALTER TABLE alerts ADD COLUMN source TEXT DEFAULT 'demo'"
+        ]
+        for query in alter_queries:
+            try:
+                cur.execute(query)
+                conn.commit()
+            except Exception:
+                pass
 
         cur.execute("SELECT COUNT(*) AS n FROM telemetry_hourly")
         count = first_value(cur.fetchone()) or 0
@@ -129,6 +146,16 @@ def init_db():
                 f"(email,password_hash,display_name,role,is_active) "
                 f"VALUES ({placeholders(5)}) {user_conflict}",
                 (DEMO_LOGIN_EMAIL, demo_password_hash(), "BeHive Demo Beekeeper", "operator", 1),
+            )
+            insert_profile = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+            profile_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
+            cur.execute(
+                f"{insert_profile} INTO user_profiles "
+                f"(user_id, name, email, phone, place, profile_image_url, created_at, updated_at) "
+                f"VALUES ({placeholders(8)}) {profile_conflict}",
+                ("usr_demo_beekeeper", "BeHive Demo Beekeeper", DEMO_LOGIN_EMAIL, "+1 (555) 019-2834", "San Francisco, CA", "",
+                 now_expr() if USE_POSTGRES else datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                 now_expr() if USE_POSTGRES else datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"))
             )
             conn.commit()
 
@@ -201,6 +228,17 @@ def seed_data(conn, cur):
         f"(email,password_hash,display_name,role,is_active) "
         f"VALUES ({placeholders(5)}) {user_conflict}",
         (DEMO_LOGIN_EMAIL, demo_password_hash(), "BeHive Demo Beekeeper", "operator", 1),
+    )
+
+    insert_profile = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+    profile_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
+    cur.execute(
+        f"{insert_profile} INTO user_profiles "
+        f"(user_id, name, email, phone, place, profile_image_url, created_at, updated_at) "
+        f"VALUES ({placeholders(8)}) {profile_conflict}",
+        ("usr_demo_beekeeper", "BeHive Demo Beekeeper", DEMO_LOGIN_EMAIL, "+1 (555) 019-2834", "San Francisco, CA", "",
+         now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S"),
+         now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S"))
     )
 
     insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"

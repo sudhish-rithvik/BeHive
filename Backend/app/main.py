@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .services.database import init_db, ALLOWED_ORIGINS
-from .api import gateway_api, mobile_api
+from .api import gateway_api, mobile_api, auth_api
 
 try:
     init_db()
@@ -19,14 +19,15 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=ALLOWED_ORIGINS or ["*"],
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization", "X-Session-Token"],
 )
 
 app.include_router(gateway_api.router)
 app.include_router(mobile_api.router)
+app.include_router(auth_api.router)
 
 @app.get("/")
 def service_status():
