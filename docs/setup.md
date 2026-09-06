@@ -4,55 +4,62 @@ This guide walks through setting up each isolated component of the BeHive monore
 
 ---
 
-## 1. Backend Service Setup (`backend/`)
+## 1. Backend Service Setup (`Backend/`)
 
-### Local Development (SQLite mode)
-```bash
-cd backend
-pip install -r requirements.txt
-python app.py
-```
-API server starts at `http://localhost:8000`. Interactive documentation is available at `http://localhost:8000/docs`.
-
-### Production Deployment (Supabase PostgreSQL)
-1. Set environment variables in `backend/.env`:
-   ```env
-   DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
-   BEHIVE_API_KEY=your_secure_api_key
-   ```
-2. Deploy using Docker, Render, or Railway:
+### Running the Backend (Supabase PostgreSQL or SQLite)
+1. Navigate to the backend directory:
    ```bash
-   docker build -t behive-backend .
-   docker run -p 8000:8000 --env-file .env behive-backend
+   cd Backend
    ```
-
----
-
-## 2. Raspberry Pi Gateway Setup (`gateway/`)
-
-1. Connect SX1276/SX1262 LoRa module to Raspberry Pi SPI interface.
 2. Install Python dependencies:
    ```bash
-   cd gateway
    pip install -r requirements.txt
+   pip install psycopg2-binary python-dotenv
    ```
-3. Configure `gateway/.env`:
+3. Ensure `.env` is configured with your Supabase credentials and API key:
    ```env
-   BACKEND_URL=http://<backend-host>:8000
-   BEHIVE_API_KEY=your_secure_api_key
-   GATEWAY_ID=RPI-GATEWAY-01
-   SIMULATION_MODE=true
+   BEHIVE_API_KEY=Os8F4Z82NGRKJEuoWI4cMUFbfQJH2FXZIg8xp1rXnf8
+   DEMO_LOGIN_EMAIL=beekeeper@behive.io
+   DEMO_LOGIN_PASSWORD=BeHive@2026
+   DATABASE_URL=postgresql://postgres.clszzaglvikarkrqlxll:SudhishRithvik%402006@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require
    ```
-4. Run gateway continuous service:
+4. Start the server:
    ```bash
-   python main.py
+   python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
    ```
+   *The API will start at `http://0.0.0.0:8000`. Interactive Swagger documentation is at `http://localhost:8000/docs`.*
 
 ---
 
-## 3. Android Mobile Application Setup (`mobile/android/`)
+## 2. Running on Your Physical Phone
 
-1. Open `mobile/android` in Android Studio.
-2. Ensure Android SDK 35 is installed.
-3. Build and launch on emulator or physical device.
-4. Set Backend API Endpoint URL and API key in the app Settings screen or `CloudConfig.kt`.
+### Option A: Connected via USB Cable (Recommended for testing)
+1. Forward port 8000 to your device via ADB:
+   ```powershell
+   $env:PATH = "C:\Users\Rithu\AppData\Local\Android\Sdk\platform-tools;$env:PATH"
+   adb reverse tcp:8000 tcp:8000
+   ```
+2. Launch the BeHive app on your phone:
+   ```powershell
+   adb shell am start -n "com.behive.app/.MainActivity"
+   ```
+
+### Option B: Running Wirelessly (Same Wi-Fi Network)
+- Keep your phone connected to the same Wi-Fi network as your laptop.
+- The app automatically connects to your computer's local IP (`http://192.168.1.8:8000`).
+
+---
+
+## 3. Rebuilding the Android App (When code is modified)
+
+If you modify the Kotlin app code and want to compile and reinstall:
+```powershell
+cd "Mobile Application\android"
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:PATH = "$env:JAVA_HOME\bin;C:\Users\Rithu\AppData\Local\Android\Sdk\platform-tools;$env:PATH"
+$env:ANDROID_HOME = "C:\Users\Rithu\AppData\Local\Android\Sdk"
+
+.\gradlew assembleDebug
+adb install -r "app\build\outputs\apk\debug\app-debug.apk"
+adb shell am start -n "com.behive.app/.MainActivity"
+```

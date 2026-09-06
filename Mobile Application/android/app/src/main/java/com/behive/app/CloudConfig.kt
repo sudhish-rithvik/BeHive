@@ -74,6 +74,49 @@ object CloudConfig {
         return cachedApiKey.orEmpty()
     }
 
+    private const val KEY_IS_LOGGED_IN = "is_logged_in"
+    private const val KEY_PROFILE_NAME = "profile_name"
+    private const val KEY_PROFILE_EMAIL = "profile_email"
+    private const val KEY_PROFILE_PLACE = "profile_place"
+    private const val KEY_PROFILE_CONTACT = "profile_contact"
+
+    fun isLoggedIn(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_IS_LOGGED_IN, false)
+    }
+
+    fun setLoggedIn(context: Context, loggedIn: Boolean) {
+        prefs(context).edit().putBoolean(KEY_IS_LOGGED_IN, loggedIn).apply()
+    }
+
+    fun getProfileName(context: Context): String {
+        return prefs(context).getString(KEY_PROFILE_NAME, "Rithvik S.") ?: "Rithvik S."
+    }
+
+    fun getProfileEmail(context: Context): String {
+        return prefs(context).getString(KEY_PROFILE_EMAIL, "beekeeper@behive.io") ?: "beekeeper@behive.io"
+    }
+
+    fun getProfilePlace(context: Context): String {
+        return prefs(context).getString(KEY_PROFILE_PLACE, "Bengaluru, Karnataka, India") ?: "Bengaluru, Karnataka, India"
+    }
+
+    fun getProfileContact(context: Context): String {
+        return prefs(context).getString(KEY_PROFILE_CONTACT, "+91 98765 43210") ?: "+91 98765 43210"
+    }
+
+    fun saveProfile(context: Context, name: String, email: String, place: String, contact: String) {
+        prefs(context).edit()
+            .putString(KEY_PROFILE_NAME, name.trim())
+            .putString(KEY_PROFILE_EMAIL, email.trim())
+            .putString(KEY_PROFILE_PLACE, place.trim())
+            .putString(KEY_PROFILE_CONTACT, contact.trim())
+            .apply()
+    }
+
+    fun signOut(context: Context) {
+        prefs(context).edit().putBoolean(KEY_IS_LOGGED_IN, false).apply()
+    }
+
     val effectiveUrl: String
         get() = BASE_URL.trim().trimEnd('/')
 

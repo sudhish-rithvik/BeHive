@@ -175,13 +175,24 @@ def seed_data(conn, cur):
             brood, humid, ambient, score, press, gas, status
         ))
 
-    cur.executemany(
-        f"INSERT INTO telemetry_hourly "
-        f"(node_id,timestamp_utc,display_time,brood_temp,humidity,"
-        f"ambient_temp,ai_score,pressure,gas_resistance,status) "
-        f"VALUES ({placeholders(10)})",
-        readings
-    )
+    if USE_POSTGRES:
+        psycopg2.extras.execute_batch(
+            cur,
+            f"INSERT INTO telemetry_hourly "
+            f"(node_id,timestamp_utc,display_time,brood_temp,humidity,"
+            f"ambient_temp,ai_score,pressure,gas_resistance,status) "
+            f"VALUES ({placeholders(10)})",
+            readings,
+            page_size=200
+        )
+    else:
+        cur.executemany(
+            f"INSERT INTO telemetry_hourly "
+            f"(node_id,timestamp_utc,display_time,brood_temp,humidity,"
+            f"ambient_temp,ai_score,pressure,gas_resistance,status) "
+            f"VALUES ({placeholders(10)})",
+            readings
+        )
 
     insert_user = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
     user_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
