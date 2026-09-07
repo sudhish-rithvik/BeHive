@@ -106,25 +106,29 @@ def heat_scenario(req: DemoHeatRequest = DemoHeatRequest()):
 
 @router.post("/api/demo/trigger-critical", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
 def trigger_critical_scenario(req: DemoNodeRequest = DemoNodeRequest()):
-    """Move the scenario immediately to ~15 simulated minutes before completion with critical temperature."""
+    """Instantly rewrites all telemetry history to a heat ramp and sets state to critical. Returns alert_flash=True."""
     node_id = req.node_id or "BEHIVE-001"
     session = DemoSimulationEngine.trigger_critical(node_id=node_id)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     return {
         "status": "success",
-        "message": "Fast-forwarded to critical phase (15 simulated minutes before target)",
+        "message": "Instantly triggered critical phase — all historical data rewritten as heat ramp",
+        "alert_flash": True,
         "session": session,
         "current_state": state
     }
 
 @router.get("/api/demo/status", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
 def get_demo_status(node_id: str = Query("BEHIVE-001")):
-    """Get active demo session status, scenario progression, and current readings."""
+    """Get active demo session status. Returns alert_flash=True if a new critical/emergency alert fired this cycle."""
     session = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    new_alerts = state.get("new_alerts", []) if state else []
+    alert_flash = any(a.get("severity") in ("Critical", "Emergency") for a in new_alerts)
     return {
         "session": session,
-        "current_state": state
+        "current_state": state,
+        "alert_flash": alert_flash
     }
 
 @router.post("/api/demo/config", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])

@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -816,6 +817,23 @@ private fun HiveDetailScreen(
     var liveDisplayTime by remember { mutableStateOf("") }
     val firedAlertKeys = remember { mutableStateListOf<String>() }
 
+    // Critical flash overlay state
+    var showCriticalFlash by remember { mutableStateOf(false) }
+    var criticalFlashMessage by remember { mutableStateOf("") }
+    var criticalFlashTemp by remember { mutableStateOf("") }
+
+    // Pulse animation for the flash overlay
+    val flashAlpha by animateFloatAsState(
+        targetValue = if (showCriticalFlash) 0.72f else 0f,
+        animationSpec = if (showCriticalFlash)
+            infiniteRepeatable(
+                animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            )
+        else tween(durationMillis = 300),
+        label = "criticalFlashAlpha"
+    )
+
     // Dynamic readings for the selected time range and full history
     var chartReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
     var historyReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
@@ -850,6 +868,7 @@ private fun HiveDetailScreen(
             try {
                 if (CloudConfig.isConfigured) {
                     val statusObj = BeHiveCloudClient.getDemoStatus("BEHIVE-001")
+                    val alertFlash = statusObj.optBoolean("alert_flash", false)
                     val curState = statusObj.optJSONObject("current_state")
                     if (curState != null) {
                         val temp = curState.optDouble("brood_temp", liveBroodTemp)
@@ -867,6 +886,26 @@ private fun HiveDetailScreen(
                         liveScenarioMode = mode
                         liveSpeedMultiplier = speed
                         liveDisplayTime = dTime
+
+                        // Critical flash overlay: trigger when backend says alert_flash=true
+                        // OR when status first becomes Critical/Emergency
+                        val nowCritical = st == "Critical" || st == "Emergency" || temp >= 38.0
+                        if ((alertFlash || nowCritical) && !firedAlertKeys.contains("flash_shown")) {
+                            firedAlertKeys.add("flash_shown")
+                            criticalFlashTemp = String.format("%.1f°C", temp)
+                            criticalFlashMessage = when {
+                                st == "Emergency" || temp > 40.0 ->
+                                    "EMERGENCY — Hive Overheating!\nBrood temperature exceeded 40°C.\nImmediate inspection required."
+                                else ->
+                                    "CRITICAL — Heat Stress Alert!\nBrood temperature at $criticalFlashTemp.\nInspect ventilation immediately."
+                            }
+                            showCriticalFlash = true
+                            // Auto-dismiss after 8 seconds
+                            screenScope.launch {
+                                delay(8000)
+                                showCriticalFlash = false
+                            }
+                        }
 
                         // Notifications logic
                         if (temp >= 38.0 || st == "Critical" || st == "Emergency") {
@@ -893,6 +932,7 @@ private fun HiveDetailScreen(
                         }
                         if (temp < 36.5 && st == "Normal") {
                             firedAlertKeys.clear()
+                            showCriticalFlash = false
                         }
                     }
                     val compactRange = compactTimeRange(selectedTimeRange)
@@ -948,6 +988,7 @@ private fun HiveDetailScreen(
         else -> AppleGreen
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1844,6 +1885,83 @@ private fun HiveDetailScreen(
 
             Spacer(Modifier.height(36.dp))
         }
+    }
+
+    // ======================================================================
+    // RED CRITICAL FLASH & WARNING BANNER OVERLAY
+    // ======================================================================
+    if (showCriticalFlash && flashAlpha > 0.01f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFD70015).copy(alpha = flashAlpha))
+                .clickable { showCriticalFlash = false },
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(2.dp, Color(0xFFD70015)),
+                elevation = CardDefaults.cardElevation(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "⚠️",
+                        fontSize = 44.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "CRITICAL ALERT",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFD70015),
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (criticalFlashTemp.isNotBlank()) {
+                        Text(
+                            text = criticalFlashTemp,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF1C1C1E)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Text(
+                        text = criticalFlashMessage,
+                        fontSize = 14.sp,
+                        color = Color(0xFF3A3A3C),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        lineHeight = 20.sp
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = { showCriticalFlash = false },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFD70015),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Text(
+                            text = "DISMISS ALERT",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
     }
 
     // ======================================================================

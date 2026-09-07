@@ -119,5 +119,5 @@ object CloudConfig {
         get() = BuildConfig.BEHIVE_DEMO_API_KEY.trim()
 
     val isConfigured: Boolean
-        get() = effectiveUrl.startsWith("https://", ignoreCase = true) && apiKey.isNotEmpty()
+        get() = (effectiveUrl.startsWith("https://", ignoreCase = true) || effectiveUrl.startsWith("http://", ignoreCase = true)) && apiKey.isNotEmpty()
 }

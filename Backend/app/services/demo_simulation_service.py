@@ -15,11 +15,16 @@ DEFAULT_TARGET_TEMP = 42.0
 
 def parse_iso_or_sql_time(ts_val) -> datetime:
     if isinstance(ts_val, datetime):
+        if ts_val.tzinfo is not None:
+            return ts_val.astimezone().replace(tzinfo=None)
         return ts_val
     if not ts_val:
         return datetime.utcnow()
     try:
-        return datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            return dt.astimezone().replace(tzinfo=None)
+        return dt
     except ValueError:
         return datetime.strptime(str(ts_val)[:19], "%Y-%m-%d %H:%M:%S")
 
@@ -233,37 +238,171 @@ class DemoSimulationEngine:
     @staticmethod
     def trigger_critical(node_id: str = "BEHIVE-001") -> dict:
         """
-        Fast-forwards the scenario to ~15 simulated minutes before completion (e.g. 1h45m into 2h),
-        where brood temperature is in the critical range approaching emergency.
+        INSTANT CRITICAL TRIGGER:
+        1. Overwrites ALL past telemetry for this session with a realistic heat ramp
+           (Normal → Warning → Critical), so history immediately shows the escalation.
+        2. Sets current state to critical phase (38.8°C, ai_score=0.85).
+        3. Fires Warning + Critical alerts immediately (clearing dedup guard).
+        4. Returns alert_flash=True so the mobile app knows to flash the screen red.
         """
         sess = DemoSimulationEngine.get_or_create_active_session(node_id)
+        session_id = sess["session_id"]
+        target_temp = float(sess.get("target_temp") or DEFAULT_TARGET_TEMP)
         duration = float(sess.get("duration_seconds") or DEFAULT_HEAT_DURATION_SECONDS)
         speed = max(0.001, float(sess.get("speed_multiplier") or 1.0))
-        target_temp = float(sess.get("target_temp") or DEFAULT_TARGET_TEMP)
-
-        # 15 simulated minutes before completion (or 25% of duration if short test)
-        crit_lead_sec = min(900.0, duration * 0.25)
-        target_sim_elapsed = max(0.0, duration - crit_lead_sec)
-        real_seconds_ago = target_sim_elapsed / speed
 
         now = datetime.utcnow()
+        now_str = format_db_time(now)
+        now_hour = now.replace(minute=0, second=0, microsecond=0)
+
+        # --- Step 1: Set session to critical heat scenario ---
+        # Back-date start so sim is at 85% of duration (deep critical zone)
+        crit_lead_sec = min(900.0, duration * 0.15)
+        target_sim_elapsed = max(0.0, duration - crit_lead_sec)
+        real_seconds_ago = target_sim_elapsed / speed
         artificial_start = now - timedelta(seconds=real_seconds_ago)
         start_str = format_db_time(artificial_start)
+
         p = single_p()
 
+        # --- Step 2: Rewrite all historical telemetry with a heat ramp ---
+        # Build 24 hours of readings that show a realistic normal→warning→critical escalation.
+        # The final hour is at critical level (~38.8°C), hours before escalate gradually.
+        rewritten_readings = []
+        for i in range(24):
+            # i=0 is 23h ago (normal), i=23 is current hour (critical)
+            progress = i / 23.0  # 0.0 at start, 1.0 now
+            dt = now_hour - timedelta(hours=23 - i)
+            h = dt.hour
+
+            if progress < 0.55:
+                # Normal zone (0–55% of timeline): 34.5–35.5 °C
+                base = 35.0 + 0.38 * math.sin(2 * math.pi * (h - 6) / 24)
+                brood = round(base + progress * 1.5, 1)
+                brood = max(34.4, min(35.9, brood))
+                ai = round(0.10 + progress * 0.15, 2)
+                status = "Normal"
+            elif progress < 0.75:
+                # Warning zone (55–75%): 36.0–37.8 °C
+                frac = (progress - 0.55) / 0.20
+                brood = round(36.0 + frac * 1.8, 1)
+                ai = round(0.38 + frac * 0.22, 2)
+                status = "Warning"
+            else:
+                # Critical zone (75–100%): 37.8–38.9 °C
+                frac = (progress - 0.75) / 0.25
+                brood = round(37.8 + frac * 1.1, 1)
+                ai = round(0.62 + frac * 0.25, 2)
+                status = "Critical"
+
+            humid = round(66.0 - 3.2 * math.sin(2 * math.pi * (h - 6) / 24) + progress * 4.0, 1)
+            humid = max(58.0, min(78.0, humid))
+            ambient = round(28.0 + 2.8 * math.sin(2 * math.pi * (h - 8) / 24) + progress * 3.5, 1)
+            press = round(1012.5 + 2.2 * math.sin(2 * math.pi * (h) / 24), 1)
+            gas = round(42.0 + 1.5 * math.sin(2 * math.pi * h / 24) - progress * 8.0, 1)
+
+            ts_val = format_db_time(dt)
+            display_time = dt.strftime("%b %d, %H:00")
+            rewritten_readings.append((
+                session_id, node_id, ts_val, display_time,
+                brood, humid, ambient, round(ai, 2), press, gas, status, "demo"
+            ))
+
+        # --- Step 3: Persist all changes atomically ---
+        critical_temp = 38.8
+        critical_ai = round(rewritten_readings[-1][7], 2)
+
         with get_db() as (conn, cur):
+            # Update session to heat mode from artificial start
             cur.execute(
                 f"UPDATE demo_sessions SET "
                 f"scenario_mode = 'heat', scenario_start_at = {p}, "
-                f"duration_seconds = {p}, target_temp = {p}, phase = 'heat' "
+                f"duration_seconds = {p}, target_temp = {p}, phase = 'critical', "
+                f"alerts_fired = {p}, last_sample_at = {p} "
                 f"WHERE session_id = {p}",
-                (start_str, duration, target_temp, sess["session_id"])
+                (start_str, duration, target_temp,
+                 json.dumps(["warning_threshold"]),  # dedup: allow critical to fire fresh
+                 now_str, session_id)
             )
+
+            # Delete old telemetry, rewrite with ramp
+            cur.execute(
+                f"DELETE FROM telemetry_hourly WHERE session_id = {p} AND source = 'demo'",
+                [session_id]
+            )
+
+            insert_sql = (
+                f"INSERT INTO telemetry_hourly "
+                f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+                f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+                f"VALUES ({placeholders(12)})"
+            )
+            if USE_POSTGRES:
+                import psycopg2.extras
+                psycopg2.extras.execute_batch(cur, insert_sql, rewritten_readings, page_size=200)
+            else:
+                cur.executemany(insert_sql, rewritten_readings)
+
+            # Update last_persisted_hourly_at to current hour so catch_up doesn't re-add stale rows
+            cur.execute(
+                f"UPDATE demo_sessions SET last_persisted_hourly_at = {p} WHERE session_id = {p}",
+                (format_db_time(now_hour), session_id)
+            )
+
+            # Fire Warning + Critical alerts immediately
+            warn_id = f"evt-{session_id[:6]}-warn"
+            crit_id = f"evt-{session_id[:6]}-crit"
+            cur.execute(
+                f"DELETE FROM alerts WHERE id IN ({p}, {p})",
+                (warn_id, crit_id)
+            )
+            insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
+            cur.executemany(
+                f"{insert_alert} INTO alerts "
+                f"(id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) "
+                f"VALUES ({placeholders(10)})",
+                [
+                    (
+                        warn_id, session_id, node_id, "Warning",
+                        "Heat Stress Warning",
+                        f"37.2°C • AI Score 0.52 • Hive temperature entered warning range. Inspect hive ventilation.",
+                        format_db_time(now - timedelta(minutes=30)), 0, "", "demo"
+                    ),
+                    (
+                        crit_id, session_id, node_id, "Critical",
+                        "CRITICAL: Hive Overheating — Immediate Action Required",
+                        f"{critical_temp}°C • AI Score {critical_ai} • Brood temperature is in critical range. Inspect ventilation immediately.",
+                        now_str, 0, "", "demo"
+                    )
+                ]
+            )
+
+            # Update nodes table to reflect critical state
+            insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+            conflict_node = (
+                "ON CONFLICT (node_id) DO UPDATE SET "
+                "overall_status = EXCLUDED.overall_status, brood_temp = EXCLUDED.brood_temp, "
+                "ai_score = EXCLUDED.ai_score, last_updated = EXCLUDED.last_updated"
+                if USE_POSTGRES else ""
+            )
+            cur.execute(
+                f"{insert_node} INTO nodes "
+                f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, battery_mv, "
+                f"signal_dbm, snr_db, last_updated, connection_status) "
+                f"VALUES ({placeholders(11)}) {conflict_node}",
+                (
+                    node_id, "Main Hive", "Critical", critical_temp, critical_ai,
+                    87, 3910, -82, 9.2, now_str, "Connected via LoRa Gateway (Demo)"
+                )
+            )
+
             conn.commit()
-            cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [sess["session_id"]])
+            cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [session_id])
             updated_sess = as_dict(cur.fetchone())
 
+        updated_sess["alert_flash"] = True
         return updated_sess
+
 
     @staticmethod
     def calculate_simulated_state(session: dict, target_time: Optional[datetime] = None) -> dict:
