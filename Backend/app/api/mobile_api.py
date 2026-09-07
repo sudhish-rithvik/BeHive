@@ -215,7 +215,16 @@ def get_telemetry_history(
         query += f" AND (display_time LIKE {p} OR status LIKE {p})"
         params.extend([f"%{search}%", f"%{search}%"])
 
-    query += " ORDER BY id DESC"
+    limit_map = {
+        "1h": 1,
+        "6h": 6,
+        "24h": 24,
+        "7d": 168,
+        "30d": 720,
+        "all": 720
+    }
+    max_records = limit_map.get(time_range.lower(), 24)
+    query += f" ORDER BY id DESC LIMIT {max_records}"
 
     with get_db() as (conn, cur):
         cur.execute(query, params)

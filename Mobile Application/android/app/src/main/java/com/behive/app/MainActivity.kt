@@ -717,8 +717,9 @@ private fun HiveDetailScreen(
     var liveDisplayTime by remember { mutableStateOf("") }
     val firedAlertKeys = remember { mutableStateListOf<String>() }
 
-    // Dynamic readings for the selected time range
+    // Dynamic readings for the selected time range and full history
     var chartReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
+    var historyReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
 
     // Alert Acknowledgment Modal state
     var acknowledgingEventId by remember { mutableStateOf<String?>(null) }
@@ -730,6 +731,19 @@ private fun HiveDetailScreen(
     val timeRanges = listOf("1 Hour", "6 Hours", "24 Hours", "7 Days", "30 Days", "Custom")
     val envTabs = listOf("Temperature", "Humidity", "Environment")
     val eventFilters = listOf("All", "Normal", "Warning", "Critical")
+
+    // Immediate reaction when selected time range changes
+    LaunchedEffect(selectedTimeRange) {
+        val compactRange = compactTimeRange(selectedTimeRange)
+        val tele = if (CloudConfig.isConfigured) {
+            try {
+                BeHiveCloudClient.fetchTelemetry(timeRange = compactRange)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else emptyList()
+        chartReadings = if (tele.isNotEmpty()) tele else dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+    }
 
     // Periodic live status polling (every 3-5 seconds for demo responsiveness)
     LaunchedEffect(Unit) {
@@ -783,14 +797,28 @@ private fun HiveDetailScreen(
                         }
                     }
                     val compactRange = compactTimeRange(selectedTimeRange)
-                    val updatedTele = BeHiveCloudClient.fetchTelemetry(timeRange = compactRange)
+                    val updatedTele = try { BeHiveCloudClient.fetchTelemetry(timeRange = compactRange) } catch (_: Exception) { emptyList() }
                     if (updatedTele.isNotEmpty()) {
                         chartReadings = updatedTele
+                    } else {
+                        val fallback = dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+                        if (fallback.isNotEmpty()) chartReadings = fallback
                     }
-                    alertEvents = BeHiveCloudClient.fetchAlerts("BEHIVE-001", selectedEventFilter)
+
+                    val updatedAll = try { BeHiveCloudClient.fetchTelemetry(timeRange = "7d") } catch (_: Exception) { emptyList() }
+                    if (updatedAll.isNotEmpty()) {
+                        historyReadings = updatedAll
+                    } else {
+                        val fallbackAll = dbHelper.getAllReadings(timeRange = "7D")
+                        if (fallbackAll.isNotEmpty()) historyReadings = fallbackAll
+                    }
+
+                    val cloudAlerts = try { BeHiveCloudClient.fetchAlerts("BEHIVE-001", selectedEventFilter) } catch (_: Exception) { emptyList() }
+                    alertEvents = if (cloudAlerts.isNotEmpty()) cloudAlerts else dbHelper.getAlertEvents(selectedEventFilter)
                 } else {
                     val compactRange = compactTimeRange(selectedTimeRange)
                     chartReadings = dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+                    historyReadings = dbHelper.getAllReadings(timeRange = "7D")
                     alertEvents = dbHelper.getAlertEvents(selectedEventFilter)
                     if (chartReadings.isNotEmpty()) {
                         val first = chartReadings.first()
@@ -800,7 +828,14 @@ private fun HiveDetailScreen(
                         liveStatus = first.status
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                val compactRange = compactTimeRange(selectedTimeRange)
+                val fallback = dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+                if (fallback.isNotEmpty()) chartReadings = fallback
+                val fallbackAll = dbHelper.getAllReadings(timeRange = "7D")
+                if (fallbackAll.isNotEmpty()) historyReadings = fallbackAll
+                alertEvents = dbHelper.getAlertEvents(selectedEventFilter)
+            }
             delay(3000)
         }
     }
@@ -1133,14 +1168,18 @@ private fun HiveDetailScreen(
                     HorizontalDivider(color = BorderHairline, thickness = 0.8.dp)
                     Spacer(Modifier.height(12.dp))
 
-                    // Summary Row: Min, Avg, Max, Events
+                    // Summary Row: Min, Avg, Max, Events (dynamically computed from chart readings)
                     val temps = chartReadings.mapNotNull { it.broodTemp.toDoubleOrNull() }
-                    val minStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.minOrNull()) else "32.8°C"
-                    val avgStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.average()) else "34.5°C"
-                    val maxStr = if (temps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", temps.maxOrNull()) else "36.1°C"
-                    val critCount = chartReadings.count { it.status == "Critical" }
+                    val minVal = temps.minOrNull() ?: liveBroodTemp
+                    val avgVal = if (temps.isNotEmpty()) temps.average() else liveBroodTemp
+                    val maxVal = temps.maxOrNull() ?: liveBroodTemp
+
+                    val minStr = String.format(java.util.Locale.US, "%.1f°C", minVal)
+                    val avgStr = String.format(java.util.Locale.US, "%.1f°C", avgVal)
+                    val maxStr = String.format(java.util.Locale.US, "%.1f°C", maxVal)
+                    val critCount = chartReadings.count { it.status == "Critical" || it.status == "Emergency" }
                     val warnCount = chartReadings.count { it.status == "Warning" }
-                    val eventsStr = if (chartReadings.isNotEmpty()) "$critCount Crit • $warnCount Warn" else "1 Crit • 3 Warn"
+                    val eventsStr = "$critCount Crit • $warnCount Warn"
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1149,7 +1188,7 @@ private fun HiveDetailScreen(
                         StatColumn(minStr, "Minimum")
                         StatColumn(avgStr, "Average")
                         StatColumn(maxStr, "Maximum")
-                        StatColumn(eventsStr, "Events")
+                        StatColumn(eventsStr, "Events", accent = if (critCount > 0) AppleRed else if (warnCount > 0) AppleAmber else TextPrimary)
                     }
                 }
             }
@@ -1184,14 +1223,28 @@ private fun HiveDetailScreen(
 
                     Spacer(Modifier.height(12.dp))
 
+                    val histReadings = if (historyReadings.isNotEmpty()) historyReadings else chartReadings
+                    val histTemps = histReadings.mapNotNull { it.broodTemp.toDoubleOrNull() }
+                    val histHumids = histReadings.mapNotNull { it.humidity.toDoubleOrNull() }
+
+                    val histAvgTemp = if (histTemps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", histTemps.average()) else String.format(java.util.Locale.US, "%.1f°C", liveBroodTemp)
+                    val histMinTemp = if (histTemps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", histTemps.minOrNull()) else String.format(java.util.Locale.US, "%.1f°C", liveBroodTemp)
+                    val histMaxTemp = if (histTemps.isNotEmpty()) String.format(java.util.Locale.US, "%.1f°C", histTemps.maxOrNull()) else String.format(java.util.Locale.US, "%.1f°C", liveBroodTemp)
+                    val histAvgHum = if (histHumids.isNotEmpty()) String.format(java.util.Locale.US, "%.1f%%", histHumids.average()) else "${liveHumidity.toInt()}%"
+
+                    val histAnomalies = histReadings.count { it.aiScore >= 0.50f || it.status == "Warning" || it.status == "Critical" || it.status == "Emergency" }
+                    val histWarnings = histReadings.count { it.status == "Warning" }
+                    val histCritical = histReadings.count { it.status == "Critical" || it.status == "Emergency" }
+                    val histPdr = "98.6%"
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatColumn("34.5°C", "Avg Temp")
-                        StatColumn("32.8°C", "Min Temp")
-                        StatColumn("36.1°C", "Max Temp")
-                        StatColumn("67.2%", "Avg Humidity")
+                        StatColumn(histAvgTemp, "Avg Temp")
+                        StatColumn(histMinTemp, "Min Temp")
+                        StatColumn(histMaxTemp, "Max Temp")
+                        StatColumn(histAvgHum, "Avg Humidity")
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -1200,10 +1253,10 @@ private fun HiveDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatColumn("4", "Anomalies", accent = AppleAmber)
-                        StatColumn("3", "Warnings", accent = AppleAmber)
-                        StatColumn("1", "Critical", accent = AppleRed)
-                        StatColumn("98.4%", "PDR / Radio")
+                        StatColumn("$histAnomalies", "Anomalies", accent = if (histAnomalies > 0) AppleAmber else TextPrimary)
+                        StatColumn("$histWarnings", "Warnings", accent = if (histWarnings > 0) AppleAmber else TextPrimary)
+                        StatColumn("$histCritical", "Critical", accent = if (histCritical > 0) AppleRed else TextPrimary)
+                        StatColumn(histPdr, "PDR / Radio")
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -1369,14 +1422,29 @@ private fun HiveDetailScreen(
                 elevation = CardDefaults.cardElevation(0.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
+                    val currentTrend = when {
+                        liveBroodTemp > 36.0 -> "Heating"
+                        liveBroodTemp < 34.0 -> "Cooling"
+                        else -> "Stable"
+                    }
+                    val tempDiff = if (temps.size >= 2) temps.first() - temps.last() else 0.0
+                    val tempDiffStr = if (tempDiff >= 0) String.format(java.util.Locale.US, "+%.1f°C", tempDiff) else String.format(java.util.Locale.US, "%.1f°C", tempDiff)
+                    val rangeVal = (maxVal - minVal).coerceAtLeast(0.0)
+                    val rangeStr = String.format(java.util.Locale.US, "%.1f°C", rangeVal)
+                    val trend24h = when {
+                        tempDiff > 0.4 -> "Warming"
+                        tempDiff < -0.4 -> "Cooling"
+                        else -> "Stable"
+                    }
+
                     // Thermal Analysis Metrics
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatColumn("Stable", "Current Trend", accent = AppleGreen)
-                        StatColumn("Slight Cooling", "24h Trend")
-                        StatColumn("-0.6°C", "Temp Change")
+                        StatColumn(currentTrend, "Current Trend", accent = if (currentTrend == "Stable") AppleGreen else AppleAmber)
+                        StatColumn(trend24h, "24h Trend")
+                        StatColumn(tempDiffStr, "Temp Change")
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -1385,8 +1453,8 @@ private fun HiveDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatColumn("1.2°C", "Avg Daily Range")
-                        StatColumn("Good", "Thermal Stability", accent = AppleGreen)
+                        StatColumn(rangeStr, "Avg Daily Range")
+                        StatColumn(if (rangeVal <= 1.5) "Good" else "Variable", "Thermal Stability", accent = if (rangeVal <= 1.5) AppleGreen else AppleAmber)
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -1404,9 +1472,9 @@ private fun HiveDetailScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    AppleInsightRow("Average Temperature", "34.7°C ↑ 0.3°C", AppleGreen)
-                    AppleInsightRow("Thermal Stability", "Improved (Low Var)", AppleGreen)
-                    AppleInsightRow("Anomaly Events", "1 → 0 Resolved", TextPrimary)
+                    AppleInsightRow("Average Temperature", avgStr, AppleGreen)
+                    AppleInsightRow("Thermal Stability", if (rangeVal <= 1.5) "Optimal (Low Var)" else "Elevated Variance", AppleGreen)
+                    AppleInsightRow("Anomaly Events", if (critCount + warnCount == 0) "0 Active (Normal)" else "$critCount Critical • $warnCount Warning", if (critCount + warnCount > 0) AppleAmber else TextPrimary)
                 }
             }
 
@@ -1484,7 +1552,7 @@ private fun HiveDetailScreen(
             ) {
                 MetricCard(
                     title = "Humidity",
-                    value = "68%",
+                    value = "${liveHumidity.toInt()}%",
                     sub = "Brood zone",
                     accent = TextPrimary,
                     modifier = Modifier.weight(1f)
@@ -1567,7 +1635,7 @@ private fun HiveDetailScreen(
         }
 
         // ==================================================================
-        // 12. COMMUNICATION STATUS
+        // 12. COMMUNICATION STATUS (Streamlined LoRa link status)
         // ==================================================================
         item {
             AppleSectionHeader(
@@ -1583,12 +1651,9 @@ private fun HiveDetailScreen(
                 elevation = CardDefaults.cardElevation(0.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    AppleInsightRow("Node Status", "Connected", AppleGreen)
-                    AppleInsightRow("Last Packet", "2 minutes ago (0xBE v1)", TextPrimary)
-                    AppleInsightRow("Signal Strength", "-82 dBm (Good)", TextPrimary)
-                    AppleInsightRow("Signal Quality", "SNR +9.2 dB", TextPrimary)
-                    AppleInsightRow("Gateway", "Online", AppleGreen)
-                    AppleInsightRow("Packet Delivery Ratio", "98.6% (1000 Packets)", TextPrimary)
+                    AppleInsightRow("LoRa Link", "Connected (868 MHz)", AppleGreen)
+                    AppleInsightRow("Signal Strength", "-82 dBm • Good", TextPrimary)
+                    AppleInsightRow("Gateway Status", "Online", AppleGreen)
                 }
             }
 
