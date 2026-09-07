@@ -125,10 +125,18 @@ class TestDemoSimulation(unittest.TestCase):
         # Halfway through 120x scenario (t = 30 real seconds => 3600 simulated seconds)
         t_half = now + timedelta(seconds=30)
         state_t30 = DemoSimulationEngine.calculate_simulated_state(sess, target_time=t_half)
-        # Expected temp: 35.0 + 0.5 * (42.0 - 35.0) = 38.5 °C
-        self.assertAlmostEqual(state_t30["brood_temp"], 38.5, delta=0.5)
-        self.assertEqual(state_t30["status"], "Critical")
-        self.assertTrue(0.70 <= state_t30["ai_score"] <= 0.89)
+        # In piecewise ramp: ~37.2 °C (Warning stage)
+        self.assertAlmostEqual(state_t30["brood_temp"], 37.2, delta=0.5)
+        self.assertEqual(state_t30["status"], "Warning")
+        self.assertTrue(0.50 <= state_t30["ai_score"] <= 0.69)
+
+        # 15 simulated minutes before completion (t = 52.5 real seconds => 6300 simulated seconds)
+        t_crit = now + timedelta(seconds=52.5)
+        state_tcrit = DemoSimulationEngine.calculate_simulated_state(sess, target_time=t_crit)
+        # Strictly Critical pre-alert window: 38.0 - 40.0 °C
+        self.assertAlmostEqual(state_tcrit["brood_temp"], 38.8, delta=0.5)
+        self.assertEqual(state_tcrit["status"], "Critical")
+        self.assertTrue(0.70 <= state_tcrit["ai_score"] <= 0.89)
 
         # Completion of 120x scenario (t = 60 real seconds => 7200 simulated seconds)
         t_end = now + timedelta(seconds=60)
@@ -280,6 +288,63 @@ class TestDemoSimulation(unittest.TestCase):
             self.assertEqual(calls[-1][0], "http://test/api/demo/status?node_id=BEHIVE-001")
         finally:
             behive_demo.send_request = saved_send
+
+    def test_8_security_fail_closed_and_cors(self):
+        """8. Verify API key authentication is fail-closed and CORS has no wildcard."""
+        # A. Unset BEHIVE_API_KEY -> Must fail-close with 401 Unauthorized
+        old_key = os.environ.get("BEHIVE_API_KEY")
+        try:
+            os.environ["BEHIVE_API_KEY"] = ""
+            resp = self.client.get("/api/nodes", headers={"X-API-Key": "any_key"})
+            self.assertEqual(resp.status_code, 401)
+        finally:
+            if old_key is not None:
+                os.environ["BEHIVE_API_KEY"] = old_key
+
+        # B. CORS check: ensure wildcard '*' is NOT returned in Access-Control-Allow-Origin
+        resp_cors = self.client.options(
+            "/api/nodes",
+            headers={"Origin": "http://evil-attacker.com", "Access-Control-Request-Method": "GET"}
+        )
+        allow_origin = resp_cors.headers.get("access-control-allow-origin", "")
+        self.assertNotEqual(allow_origin, "*")
+
+    def test_9_node_lifecycle_and_time_range_filtering(self):
+        """9. Verify deleted node is NOT recreated by GET, and time_range filtering works."""
+        node_id = "TEST-LIFECYCLE"
+
+        # Pair node via reset/start
+        self.client.post("/api/demo/reset", json={"node_id": node_id}, headers=self.headers)
+
+        # Delete node
+        del_resp = self.client.delete(f"/api/demo/node/{node_id}", headers=self.headers)
+        self.assertEqual(del_resp.status_code, 200)
+
+        # Normal GET /api/nodes must NOT recreate the deleted node
+        list_resp = self.client.get("/api/nodes", headers=self.headers)
+        self.assertEqual(list_resp.status_code, 200)
+        node_ids = [n["node_id"] for n in list_resp.json().get("nodes", [])]
+        self.assertNotIn(node_id, node_ids)
+
+        # GET latest for deleted node returns 404
+        latest_resp = self.client.get(f"/api/v1/hives/{node_id}/latest", headers=self.headers)
+        self.assertEqual(latest_resp.status_code, 404)
+
+        # Re-pair node
+        self.client.post("/api/demo/reset", json={"node_id": node_id}, headers=self.headers)
+
+        # Verify time-range filtering on historical telemetry
+        resp_1h = self.client.get(f"/api/nodes/{node_id}/telemetry?time_range=1h", headers=self.headers)
+        self.assertEqual(resp_1h.status_code, 200)
+        self.assertEqual(len(resp_1h.json()["telemetry"]), 1)
+
+        resp_6h = self.client.get(f"/api/nodes/{node_id}/telemetry?time_range=6h", headers=self.headers)
+        self.assertEqual(resp_6h.status_code, 200)
+        self.assertEqual(len(resp_6h.json()["telemetry"]), 6)
+
+        resp_24h = self.client.get(f"/api/nodes/{node_id}/telemetry?time_range=24h", headers=self.headers)
+        self.assertEqual(resp_24h.status_code, 200)
+        self.assertEqual(len(resp_24h.json()["telemetry"]), 24)
 
 
 if __name__ == "__main__":

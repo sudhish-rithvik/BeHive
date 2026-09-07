@@ -36,6 +36,20 @@ class DemoSimulationEngine:
     """
 
     @staticmethod
+    def get_active_session(node_id: str = "BEHIVE-001") -> Optional[dict]:
+        p = single_p()
+        with get_db() as (conn, cur):
+            cur.execute(
+                f"SELECT * FROM demo_sessions WHERE node_id = {p} AND status = 'active' "
+                f"ORDER BY started_at DESC LIMIT 1",
+                [node_id]
+            )
+            sess = cur.fetchone()
+            if sess:
+                return as_dict(sess)
+        return None
+
+    @staticmethod
     def get_or_create_active_session(node_id: str = "BEHIVE-001") -> dict:
         p = single_p()
         with get_db() as (conn, cur):
@@ -227,8 +241,9 @@ class DemoSimulationEngine:
         speed = max(0.001, float(sess.get("speed_multiplier") or 1.0))
         target_temp = float(sess.get("target_temp") or DEFAULT_TARGET_TEMP)
 
-        # 15 simulated minutes before completion
-        target_sim_elapsed = max(0.0, duration - (15.0 * 60.0))
+        # 15 simulated minutes before completion (or 25% of duration if short test)
+        crit_lead_sec = min(900.0, duration * 0.25)
+        target_sim_elapsed = max(0.0, duration - crit_lead_sec)
         real_seconds_ago = target_sim_elapsed / speed
 
         now = datetime.utcnow()
@@ -270,8 +285,21 @@ class DemoSimulationEngine:
         h = simulated_time.hour
 
         if scenario_mode == "heat":
+            # 15 minutes before completion marks the critical pre-alert milestone
+            crit_lead_sec = min(900.0, duration_sec * 0.25)
+            crit_time = max(1.0, duration_sec - crit_lead_sec)
+            crit_prealert_temp = 38.8
+
+            if elapsed_sim_seconds <= crit_time:
+                # Phase 1: Smooth rise from start_temp (~35.0°C) to 38.8°C (Critical range)
+                phase1_prog = elapsed_sim_seconds / crit_time
+                raw_temp = start_temp + phase1_prog * (crit_prealert_temp - start_temp)
+            else:
+                # Phase 2: Final 15 minutes rising from 38.8°C to target_temp (42.0°C)
+                phase2_prog = min(1.0, (elapsed_sim_seconds - crit_time) / max(1.0, (duration_sec - crit_time)))
+                raw_temp = crit_prealert_temp + phase2_prog * (target_temp - crit_prealert_temp)
+
             progress = min(1.0, max(0.0, elapsed_sim_seconds / duration_sec))
-            raw_temp = start_temp + progress * (target_temp - start_temp)
             # Subtle smooth oscillation
             noise = 0.08 * math.sin(elapsed_sim_seconds / 180.0)
             brood_temp = round(min(target_temp + 0.5, max(34.0, raw_temp + noise)), 1)
@@ -367,7 +395,7 @@ class DemoSimulationEngine:
         }
 
     @staticmethod
-    def catch_up_simulation(node_id: str = "BEHIVE-001") -> dict:
+    def catch_up_simulation(node_id: str = "BEHIVE-001", auto_create: bool = False) -> Optional[dict]:
         """
         Advances the simulation to the current server time:
         1. Evaluates current instantaneous state.
@@ -376,7 +404,13 @@ class DemoSimulationEngine:
         4. Evaluates single-fire alert transitions without duplicates.
         5. Maintains 720-hour rolling retention per node.
         """
-        sess = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
+        if auto_create:
+            sess = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
+        else:
+            sess = DemoSimulationEngine.get_active_session(node_id=node_id)
+            if not sess:
+                return None
+
         now = datetime.utcnow()
         session_id = sess["session_id"]
         speed = float(sess.get("speed_multiplier") or sess.get("time_scale") or 1.0)

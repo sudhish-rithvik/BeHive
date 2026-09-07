@@ -37,11 +37,14 @@ ALLOWED_ORIGINS = [
 ]
 
 def require_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
-    """Protect telemetry and operator actions with a deployment secret."""
-    if not API_KEY:
-        # If API_KEY is not set, allow requests in dev mode or enforce key if set
-        return
-    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+    """Protect telemetry and operator actions with a deployment secret. Fail-closed if unset."""
+    active_key = os.environ.get("BEHIVE_API_KEY", "").strip() or API_KEY
+    if not active_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API authentication required: BEHIVE_API_KEY is not configured on server"
+        )
+    if not x_api_key or not secrets.compare_digest(x_api_key, active_key):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 
 def demo_password_hash() -> str:
@@ -169,12 +172,6 @@ def init_db():
              now_val, now_val)
         )
         conn.commit()
-
-        cur.execute("SELECT COUNT(*) AS n FROM telemetry_hourly WHERE node_id = 'BEHIVE-001'")
-        count = first_value(cur.fetchone()) or 0
-        if count == 0:
-            seed_initial_node(conn, cur, "BEHIVE-001")
-            conn.commit()
 
 def seed_initial_node(conn, cur, node_id: str = "BEHIVE-001"):
     """

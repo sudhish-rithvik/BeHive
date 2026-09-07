@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from ..schemas.telemetry_schemas import AckRequest
-from ..services.database import get_db, single_p, since_expr, as_dict, require_api_key, USE_POSTGRES
-from ..services.demo_simulation_service import DemoSimulationEngine
+from datetime import datetime, timedelta
+from ..services.database import get_db, single_p, since_expr, as_dict, require_api_key, USE_POSTGRES, first_value
+from ..services.demo_simulation_service import DemoSimulationEngine, parse_iso_or_sql_time, format_db_time
 
 try:
     from ...ml.beehive_forecast_ai import beehive_ai
@@ -158,8 +159,7 @@ def delete_node_demo(node_id: str):
 @router.get("/api/v1/hives", dependencies=[Depends(require_api_key)])
 @router.get("/api/nodes", dependencies=[Depends(require_api_key)])
 def list_hives():
-    """List all monitored hives/nodes."""
-    DemoSimulationEngine.catch_up_simulation("BEHIVE-001")
+    """List all monitored hives/nodes without side-effects."""
     with get_db() as (conn, cur):
         cur.execute("SELECT * FROM nodes")
         rows = [as_dict(r) for r in cur.fetchall()]
@@ -169,12 +169,22 @@ def list_hives():
 def get_hive_latest(hive_id: str):
     """Get latest telemetry and status for a specific hive."""
     p = single_p()
-    state = DemoSimulationEngine.catch_up_simulation(hive_id)
-    session = DemoSimulationEngine.get_or_create_active_session(hive_id)
-
     with get_db() as (conn, cur):
         cur.execute(f"SELECT * FROM nodes WHERE node_id = {p}", [hive_id])
         node = cur.fetchone()
+        if not node:
+            raise HTTPException(status_code=404, detail=f"Hive node {hive_id} not found")
+
+        session = DemoSimulationEngine.get_active_session(hive_id)
+        if not session:
+            return {
+                "hive_id": hive_id,
+                "node": as_dict(node),
+                "latest_telemetry": None,
+                "demo_session": None
+            }
+
+        state = DemoSimulationEngine.catch_up_simulation(hive_id, auto_create=False)
         cur.execute(
             f"SELECT * FROM telemetry_hourly WHERE session_id = {p} ORDER BY id DESC LIMIT 1",
             [session["session_id"]]
@@ -197,9 +207,20 @@ def get_telemetry_history(
     anomalies_only: bool = False,
     search: Optional[str] = None,
 ):
-    """Return historical telemetry for hive isolated strictly to active session."""
-    DemoSimulationEngine.catch_up_simulation(hive_id)
-    session = DemoSimulationEngine.get_or_create_active_session(hive_id)
+    """Return historical telemetry for hive isolated strictly to active session with time-range filtering."""
+    session = DemoSimulationEngine.get_active_session(hive_id)
+    if not session:
+        return {
+            "hive_id": hive_id,
+            "node_id": hive_id,
+            "session_id": None,
+            "time_range": time_range,
+            "database": "Supabase PostgreSQL" if USE_POSTGRES else "SQLite",
+            "record_count": 0,
+            "telemetry": [],
+        }
+
+    DemoSimulationEngine.catch_up_simulation(hive_id, auto_create=False)
     session_id = session["session_id"]
     p = single_p()
 
@@ -215,6 +236,14 @@ def get_telemetry_history(
         query += f" AND (display_time LIKE {p} OR status LIKE {p})"
         params.extend([f"%{search}%", f"%{search}%"])
 
+    hours_map = {
+        "1h": 1,
+        "6h": 6,
+        "24h": 24,
+        "7d": 168,
+        "30d": 720,
+    }
+    hours = hours_map.get(time_range.lower())
     limit_map = {
         "1h": 1,
         "6h": 6,
@@ -223,10 +252,24 @@ def get_telemetry_history(
         "30d": 720,
         "all": 720
     }
-    max_records = limit_map.get(time_range.lower(), 24)
-    query += f" ORDER BY id DESC LIMIT {max_records}"
+    max_records = limit_map.get(time_range.lower(), 720)
 
     with get_db() as (conn, cur):
+        if hours is not None:
+            cur.execute(
+                f"SELECT timestamp_utc FROM telemetry_hourly WHERE session_id = {p} ORDER BY id DESC LIMIT 1",
+                [session_id]
+            )
+            latest_row = cur.fetchone()
+            if latest_row:
+                latest_raw = first_value(latest_row)
+                latest_dt = parse_iso_or_sql_time(latest_raw)
+                cutoff_dt = latest_dt - timedelta(hours=hours - 1, minutes=59)
+                cutoff_str = format_db_time(cutoff_dt)
+                query += f" AND timestamp_utc >= {p}"
+                params.append(cutoff_str)
+
+        query += f" ORDER BY id DESC LIMIT {max_records}"
         cur.execute(query, params)
         rows = [as_dict(r) for r in cur.fetchall()]
 
