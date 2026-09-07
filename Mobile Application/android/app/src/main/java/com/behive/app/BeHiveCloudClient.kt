@@ -116,22 +116,35 @@ object BeHiveCloudClient {
         }
     }
 
-    suspend fun startDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 120.0f): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun startDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 1.0f): JSONObject = withContext(Dispatchers.IO) {
         post(
             "/api/demo/start",
-            """{"node_id":${JSONObject.quote(nodeId)},"time_scale":$timeScale}"""
+            """{"node_id":${JSONObject.quote(nodeId)},"speed":$timeScale}"""
         )
     }
 
-    suspend fun resetDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 120.0f): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun resetDemoSession(nodeId: String = "BEHIVE-001", timeScale: Float = 1.0f): JSONObject = withContext(Dispatchers.IO) {
         post(
             "/api/demo/reset",
-            """{"node_id":${JSONObject.quote(nodeId)},"time_scale":$timeScale}"""
+            """{"node_id":${JSONObject.quote(nodeId)},"speed":$timeScale}"""
         )
+    }
+
+    suspend fun deleteDemoSession(nodeId: String = "BEHIVE-001"): JSONObject = withContext(Dispatchers.IO) {
+        delete("/api/demo/node/${enc(nodeId)}")
     }
 
     suspend fun getDemoStatus(nodeId: String = "BEHIVE-001"): JSONObject = withContext(Dispatchers.IO) {
         get("/api/demo/status?node_id=${enc(nodeId)}")
+    }
+
+    private fun delete(path: String): JSONObject {
+        val conn = open(path, "DELETE")
+        return try {
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun enc(value: String): String =

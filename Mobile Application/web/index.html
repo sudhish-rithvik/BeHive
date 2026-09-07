@@ -1762,8 +1762,8 @@
       try {
         const res = await fetch(`${baseUrl}/api/demo/config`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: scale })
+          headers: { ...cloudHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', speed: scale, time_scale: scale })
         });
         if (res.ok) {
           const data = await res.json();
@@ -1785,8 +1785,8 @@
       try {
         const res = await fetch(`${baseUrl}/api/demo/reset`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: state.demoTimeScale || 120.0 })
+          headers: { ...cloudHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', speed: state.demoTimeScale || 1.0, time_scale: state.demoTimeScale || 1.0 })
         });
         if (res.ok) {
           const data = await res.json();
@@ -2019,8 +2019,8 @@
       try {
         const res = await fetch(`${baseUrl}/api/demo/start`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ node_id: 'BEHIVE-001', time_scale: state.demoTimeScale || 120.0 })
+          headers: { ...cloudHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ node_id: 'BEHIVE-001', speed: state.demoTimeScale || 1.0, time_scale: state.demoTimeScale || 1.0 })
         });
         if (res.ok) {
           const data = await res.json();
@@ -2546,7 +2546,7 @@
 
       try {
         const [statusRes, telRes, alertRes] = await Promise.all([
-          fetch(`${baseUrl}/api/demo/status?node_id=BEHIVE-001`),
+          fetch(`${baseUrl}/api/demo/status?node_id=BEHIVE-001`, { headers: cloudHeaders() }),
           fetch(`${baseUrl}/api/v1/hives/BEHIVE-001/history`, { headers: cloudHeaders() }),
           fetch(`${baseUrl}/api/alerts/BEHIVE-001`, { headers: cloudHeaders() })
         ]);

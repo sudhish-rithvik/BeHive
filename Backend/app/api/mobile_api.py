@@ -15,36 +15,110 @@ except ImportError:
 
 router = APIRouter(tags=["Mobile & Web APIs"])
 
-class DemoStartRequest(BaseModel):
-    node_id: Optional[str] = "BEHIVE-001"
-    time_scale: Optional[float] = 120.0
+import os
 
-class DemoConfigRequest(BaseModel):
-    node_id: Optional[str] = "BEHIVE-001"
-    time_scale: float
+def verify_demo_enabled():
+    enabled = os.getenv("DEMO_CONTROLS_ENABLED", "false").strip().lower() in ("true", "1")
+    if not enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Demo controls disabled. Set DEMO_CONTROLS_ENABLED=true in backend environment to enable."
+        )
 
-@router.post("/api/demo/start")
-def start_demo(req: DemoStartRequest = DemoStartRequest()):
-    """Start a fresh demo session for a newly paired node."""
+def parse_duration_to_seconds(duration_val: Optional[str]) -> float:
+    if not duration_val:
+        return 7200.0
+    s = str(duration_val).strip().lower()
+    if s.endswith("h"):
+        return float(s[:-1]) * 3600.0
+    if s.endswith("m"):
+        return float(s[:-1]) * 60.0
+    if s.endswith("s"):
+        return float(s[:-1])
+    try:
+        return float(s)
+    except ValueError:
+        return 7200.0
+
+class DemoNodeRequest(BaseModel):
+    node_id: Optional[str] = "BEHIVE-001"
+    speed: Optional[float] = None
+    time_scale: Optional[float] = None
+
+class DemoHeatRequest(BaseModel):
+    node_id: Optional[str] = "BEHIVE-001"
+    duration: Optional[str] = "2h"
+    target: Optional[float] = 42.0
+    speed: Optional[float] = 1.0
+
+@router.post("/api/demo/start", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+@router.post("/api/demo/reset", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def reset_demo(req: DemoNodeRequest = DemoNodeRequest()):
+    """Reset the selected node to a fresh 24-hour normal baseline."""
     node_id = req.node_id or "BEHIVE-001"
-    time_scale = req.time_scale or 120.0
-    session = DemoSimulationEngine.reset_demo_session(node_id=node_id, time_scale=time_scale)
+    speed = req.speed or req.time_scale or 1.0
+    session = DemoSimulationEngine.reset_demo_session(node_id=node_id, speed_multiplier=speed)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     return {
         "status": "success",
-        "message": "Fresh demo session initialized",
+        "message": "Fresh demo session initialized with 24-hour normal baseline",
         "session": session,
         "current_state": state
     }
 
-@router.post("/api/demo/reset")
-def reset_demo(req: DemoStartRequest = DemoStartRequest()):
-    """Reset active demo session and start clean timeline."""
-    return start_demo(req)
+@router.post("/api/demo/normal", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def normal_scenario(req: DemoNodeRequest = DemoNodeRequest()):
+    """Return the node to stable normal telemetry."""
+    node_id = req.node_id or "BEHIVE-001"
+    speed = req.speed or req.time_scale or 1.0
+    session = DemoSimulationEngine.set_scenario(node_id=node_id, mode="normal", speed_multiplier=speed)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "status": "success",
+        "message": "Node returned to stable normal telemetry",
+        "session": session,
+        "current_state": state
+    }
 
-@router.get("/api/demo/status")
+@router.post("/api/demo/heat", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def heat_scenario(req: DemoHeatRequest = DemoHeatRequest()):
+    """Start a smooth, continuous overheating ramp towards target temperature."""
+    node_id = req.node_id or "BEHIVE-001"
+    duration_sec = parse_duration_to_seconds(req.duration)
+    target = req.target or 42.0
+    speed = req.speed or 1.0
+
+    session = DemoSimulationEngine.set_scenario(
+        node_id=node_id,
+        mode="heat",
+        duration_seconds=duration_sec,
+        target_temp=target,
+        speed_multiplier=speed
+    )
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "status": "success",
+        "message": f"Heat scenario started (duration: {req.duration}, target: {target}°C, speed: {speed}x)",
+        "session": session,
+        "current_state": state
+    }
+
+@router.post("/api/demo/trigger-critical", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def trigger_critical_scenario(req: DemoNodeRequest = DemoNodeRequest()):
+    """Move the scenario immediately to ~15 simulated minutes before completion with critical temperature."""
+    node_id = req.node_id or "BEHIVE-001"
+    session = DemoSimulationEngine.trigger_critical(node_id=node_id)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "status": "success",
+        "message": "Fast-forwarded to critical phase (15 simulated minutes before target)",
+        "session": session,
+        "current_state": state
+    }
+
+@router.get("/api/demo/status", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
 def get_demo_status(node_id: str = Query("BEHIVE-001")):
-    """Get active demo session status, time progression, and current readings."""
+    """Get active demo session status, scenario progression, and current readings."""
     session = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     return {
@@ -52,15 +126,33 @@ def get_demo_status(node_id: str = Query("BEHIVE-001")):
         "current_state": state
     }
 
-@router.post("/api/demo/config")
-def update_demo_config(req: DemoConfigRequest):
-    """Update time scale or simulation parameters."""
-    session = DemoSimulationEngine.update_session_time_scale(node_id=req.node_id or "BEHIVE-001", time_scale=req.time_scale)
-    state = DemoSimulationEngine.catch_up_simulation(node_id=req.node_id or "BEHIVE-001")
+@router.post("/api/demo/config", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def update_demo_config(req: DemoHeatRequest):
+    """Update speed multiplier or simulation parameters."""
+    node_id = req.node_id or "BEHIVE-001"
+    speed = req.speed or 1.0
+    sess = DemoSimulationEngine.get_or_create_active_session(node_id)
+    session = DemoSimulationEngine.set_scenario(
+        node_id=node_id,
+        mode=sess.get("scenario_mode", "normal"),
+        duration_seconds=float(sess.get("duration_seconds", 7200.0)),
+        target_temp=float(sess.get("target_temp", 42.0)),
+        speed_multiplier=speed
+    )
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     return {
         "status": "success",
         "session": session,
         "current_state": state
+    }
+
+@router.delete("/api/demo/node/{node_id}", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def delete_node_demo(node_id: str):
+    """Reset and delete demo telemetry, alerts, and runtime state for node_id."""
+    DemoSimulationEngine.delete_node_data(node_id)
+    return {
+        "status": "success",
+        "message": f"Demo session, telemetry, and alerts for node {node_id} have been purged"
     }
 
 @router.get("/api/v1/hives", dependencies=[Depends(require_api_key)])

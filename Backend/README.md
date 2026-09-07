@@ -95,3 +95,85 @@ After deploy, the public FastAPI origin, no trailing slash, e.g. `https://behive
 | GET | `/api/alerts/{node_id}` |
 | POST | `/api/alerts/{alert_id}/ack` |
 | GET | `/api/export.csv` |
+| POST | `/api/demo/reset` |
+| POST | `/api/demo/normal` |
+| POST | `/api/demo/heat` |
+| POST | `/api/demo/trigger-critical` |
+| GET | `/api/demo/status` |
+| DELETE | `/api/demo/node/{node_id}` |
+
+---
+
+## IEEE Live Hive Simulation Demo
+
+The live hive simulation engine allows deterministic control of thermal overheating demonstrations.
+
+### Enabling Demo Controls
+
+Demo endpoints are protected and fail closed by default. To enable demo controls, set:
+
+```ini
+DEMO_CONTROLS_ENABLED=true
+```
+
+in `Backend/.env` or deployment variables. When disabled (`false`), all `/api/demo/*` endpoints return `403 Forbidden`. All demo controls require the `X-API-Key` header.
+
+### Python CLI Controller (`behive_demo.py`)
+
+Set environment variables in your terminal:
+
+```powershell
+$env:BEHIVE_API_URL = "http://localhost:8000"
+$env:BEHIVE_API_KEY = "your-backend-api-key"
+```
+
+Run scenarios:
+
+```powershell
+# Reset to clean 24-hour normal baseline (34.4–35.6°C, 0 alerts)
+python behive_demo.py reset
+
+# Return to stable normal telemetry
+python behive_demo.py normal
+
+# Smooth 2-hour overheating ramp to 42°C accelerated at 120x (completes in 1 minute)
+python behive_demo.py heat --duration 2h --target 42 --speed 120
+
+# Immediate trigger: jump to 15 simulated minutes before completion (critical range)
+python behive_demo.py trigger-critical
+
+# Inspect live status
+python behive_demo.py status
+```
+
+### Equivalent PowerShell `Invoke-RestMethod` Examples
+
+If running directly from PowerShell without Python:
+
+```powershell
+$headers = @{
+    "X-API-Key"    = "your-backend-api-key"
+    "Content-Type" = "application/json"
+}
+
+# 1. Reset node to fresh 24-hour normal baseline
+Invoke-RestMethod -Uri "http://localhost:8000/api/demo/reset" `
+  -Method Post -Headers $headers -Body '{"node_id":"BEHIVE-001","speed":1}'
+
+# 2. Return to normal scenario
+Invoke-RestMethod -Uri "http://localhost:8000/api/demo/normal" `
+  -Method Post -Headers $headers -Body '{"node_id":"BEHIVE-001"}'
+
+# 3. Start 120x heat ramp to 42°C over 2 simulated hours
+Invoke-RestMethod -Uri "http://localhost:8000/api/demo/heat" `
+  -Method Post -Headers $headers -Body '{"node_id":"BEHIVE-001","duration":"2h","target":42,"speed":120}'
+
+# 4. Fast-forward to critical pre-alert phase (~15 simulated mins before target)
+Invoke-RestMethod -Uri "http://localhost:8000/api/demo/trigger-critical" `
+  -Method Post -Headers $headers -Body '{"node_id":"BEHIVE-001"}'
+
+# 5. Query live simulation status
+Invoke-RestMethod -Uri "http://localhost:8000/api/demo/status?node_id=BEHIVE-001" `
+  -Method Get -Headers $headers
+```
+

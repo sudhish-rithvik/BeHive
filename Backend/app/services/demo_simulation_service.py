@@ -6,181 +6,354 @@ from typing import Dict, List, Optional, Tuple
 
 from .database import (
     get_db, single_p, placeholders, as_dict, first_value,
-    USE_POSTGRES, now_expr
+    USE_POSTGRES, now_expr, enforce_node_retention
 )
 
-# Demo Configuration Constants (Default Parameters)
-DEFAULT_DEMO_TIME_SCALE = 120.0         # 1 real min = 2 sim hours (20 sim hrs = 10 real mins)
-NORMAL_PHASE_DURATION_HOURS = 20.0      # Phase 1: 20 simulated hours
-TEMPERATURE_RAMP_DURATION_MINUTES = 60.0 # Phase 2: 60 simulated minutes
-PRE_EMERGENCY_WARNING_MINUTES = 15.0    # 15 sim mins before 60-min ramp ends (at 45 mins)
-SIMULATED_STEP_MINUTES = 10.0           # 1 reading generated per 10 simulated minutes
+DEFAULT_SPEED_MULTIPLIER = 1.0
+DEFAULT_HEAT_DURATION_SECONDS = 7200.0  # 2 hours
+DEFAULT_TARGET_TEMP = 42.0
+
+def parse_iso_or_sql_time(ts_val) -> datetime:
+    if isinstance(ts_val, datetime):
+        return ts_val
+    if not ts_val:
+        return datetime.utcnow()
+    try:
+        return datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.strptime(str(ts_val)[:19], "%Y-%m-%d %H:%M:%S")
+
+def format_db_time(dt: datetime):
+    return dt if USE_POSTGRES else dt.strftime("%Y-%m-%d %H:%M:%S")
+
 
 class DemoSimulationEngine:
     """
-    Server-Driven BeHive Thermal Anomaly Simulation Engine.
-    Computes time-scaled simulated telemetry, evaluations, and single-fire alerts.
+    Server-Driven BeHive Live Simulation Engine for IEEE Demo.
+    Controls deterministic normal baseline, smooth heating ramps,
+    speed scaling (1x, 60x, 120x), single-fire alert transitions,
+    and rolling retention.
     """
 
     @staticmethod
-    def get_or_create_active_session(node_id: str = "BEHIVE-001", time_scale: float = DEFAULT_DEMO_TIME_SCALE) -> dict:
+    def get_or_create_active_session(node_id: str = "BEHIVE-001") -> dict:
         p = single_p()
         with get_db() as (conn, cur):
             cur.execute(
-                f"SELECT * FROM demo_sessions WHERE node_id = {p} AND status = 'active' ORDER BY started_at DESC LIMIT 1",
+                f"SELECT * FROM demo_sessions WHERE node_id = {p} AND status = 'active' "
+                f"ORDER BY started_at DESC LIMIT 1",
                 [node_id]
             )
             sess = cur.fetchone()
             if sess:
                 return as_dict(sess)
 
-            # Create fresh session if none active
-            session_id = f"dsess_{secrets.token_hex(8)}"
-            now = datetime.utcnow()
-            now_str = now.isoformat() if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S")
-
-            insert_sql = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-            cur.execute(
-                f"{insert_sql} INTO demo_sessions (session_id, node_id, started_at, time_scale, status, phase, alerts_fired, mode) "
-                f"VALUES ({placeholders(8)})",
-                (session_id, node_id, now_str, time_scale, "active", "phase1_healthy", "[]", "demo")
-            )
-            conn.commit()
-
-            cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [session_id])
-            return as_dict(cur.fetchone())
+        # If none exists, initialize fresh session
+        return DemoSimulationEngine.reset_demo_session(node_id=node_id, speed_multiplier=1.0)
 
     @staticmethod
-    def reset_demo_session(node_id: str = "BEHIVE-001", time_scale: float = DEFAULT_DEMO_TIME_SCALE) -> dict:
+    def reset_demo_session(node_id: str = "BEHIVE-001", speed_multiplier: float = 1.0) -> dict:
+        """
+        Creates a new demo session for node_id:
+        1. Deletes previous demo telemetry, alerts, and runtime state for node_id only.
+        2. Seeds exactly 24 hourly normal readings (T-23 to T) with 0 alerts.
+        3. Initializes scenario mode to 'normal'.
+        """
         p = single_p()
+        now = datetime.utcnow()
+        now_hour = now.replace(minute=0, second=0, microsecond=0)
+        session_id = f"dsess_{secrets.token_hex(8)}"
+        now_str = format_db_time(now)
+        hour_str = format_db_time(now_hour)
+
         with get_db() as (conn, cur):
-            # Deactivate previous sessions for this node
+            # Archive previous sessions for this node
             cur.execute(
                 f"UPDATE demo_sessions SET status = 'archived' WHERE node_id = {p}",
                 [node_id]
             )
-            
-            # Start clean session
-            session_id = f"dsess_{secrets.token_hex(8)}"
-            now = datetime.utcnow()
-            now_str = now.isoformat() if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S")
 
-            insert_sql = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+            # Purge previous demo data strictly for this node
+            cur.execute(f"DELETE FROM telemetry_hourly WHERE node_id = {p} AND source = 'demo'", [node_id])
+            cur.execute(f"DELETE FROM alerts WHERE node_id = {p} AND source = 'demo'", [node_id])
+
+            insert_sess = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
             cur.execute(
-                f"{insert_sql} INTO demo_sessions (session_id, node_id, started_at, time_scale, status, phase, alerts_fired, mode) "
-                f"VALUES ({placeholders(8)})",
-                (session_id, node_id, now_str, time_scale, "active", "phase1_healthy", "[]", "demo")
+                f"{insert_sess} INTO demo_sessions ("
+                f"session_id, node_id, started_at, scenario_mode, scenario_start_at, "
+                f"duration_seconds, target_temp, speed_multiplier, start_temp, "
+                f"last_sample_at, last_persisted_hourly_at, time_scale, status, phase, alerts_fired, mode"
+                f") VALUES ({placeholders(16)})",
+                (
+                    session_id, node_id, now_str, "normal", now_str,
+                    DEFAULT_HEAT_DURATION_SECONDS, DEFAULT_TARGET_TEMP, float(speed_multiplier), 35.0,
+                    now_str, hour_str, float(speed_multiplier), "active", "normal", "[]", "demo"
+                )
             )
+
+            # Seed exactly 24 hourly telemetry records (T-23h to T)
+            # All records within normal specifications:
+            # Brood temp: 34.4–35.6 °C, Humidity: 62–70%, Ambient: 25–31 °C,
+            # Pressure: 1009–1016 hPa, Gas: ~40–45 kΩ, AI score: 0.05–0.20, Status: Normal
+            seeded_readings = []
+            for i in range(24):
+                ago = 23 - i
+                dt = now_hour - timedelta(hours=ago)
+                h = dt.hour
+                d = dt.day
+
+                brood = round(35.0 + 0.38 * math.sin(2 * math.pi * (h - 6) / 24) + 0.12 * math.cos(h * 0.7), 1)
+                brood = max(34.4, min(35.6, brood))
+
+                humid = round(66.0 - 3.2 * math.sin(2 * math.pi * (h - 6) / 24) + 0.8 * math.cos(h * 1.1), 1)
+                humid = max(62.0, min(70.0, humid))
+
+                ambient = round(28.0 + 2.8 * math.sin(2 * math.pi * (h - 8) / 24), 1)
+                ambient = max(25.0, min(31.0, ambient))
+
+                press = round(1012.5 + 2.2 * math.sin(2 * math.pi * (h + d) / 24), 1)
+                press = max(1009.0, min(1016.0, press))
+
+                gas = round(42.0 + 1.5 * math.sin(2 * math.pi * h / 24), 1)
+
+                score = round(0.10 + 0.04 * math.sin(h * 1.5) + 0.02 * math.cos(h), 2)
+                score = max(0.05, min(0.20, score))
+
+                ts_val = format_db_time(dt)
+                display_time = dt.strftime("%b %d, %H:00")
+
+                seeded_readings.append((
+                    session_id, node_id, ts_val, display_time,
+                    brood, humid, ambient, score, press, gas, "Normal", "demo"
+                ))
+
+            insert_telemetry = (
+                f"INSERT INTO telemetry_hourly "
+                f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+                f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+                f"VALUES ({placeholders(12)})"
+            )
+
+            if USE_POSTGRES:
+                import psycopg2.extras
+                psycopg2.extras.execute_batch(cur, insert_telemetry, seeded_readings, page_size=200)
+            else:
+                cur.executemany(insert_telemetry, seeded_readings)
+
+            # Update nodes table with current normal reading
+            last_record = seeded_readings[-1]
+            insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+            conflict_node = (
+                "ON CONFLICT (node_id) DO UPDATE SET "
+                "overall_status = EXCLUDED.overall_status, brood_temp = EXCLUDED.brood_temp, "
+                "ai_score = EXCLUDED.ai_score, last_updated = EXCLUDED.last_updated"
+                if USE_POSTGRES else ""
+            )
+            cur.execute(
+                f"{insert_node} INTO nodes "
+                f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, battery_mv, "
+                f"signal_dbm, snr_db, last_updated, connection_status) "
+                f"VALUES ({placeholders(11)}) {conflict_node}",
+                (
+                    node_id, "Main Hive", "Normal", last_record[4], last_record[7],
+                    87, 3910, -82, 9.2, now_str, "Connected via LoRa Gateway (Demo)"
+                )
+            )
+
             conn.commit()
 
             cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [session_id])
-            new_sess = as_dict(cur.fetchone())
+            session = as_dict(cur.fetchone())
 
-        # Generate initial 0-hour reading for immediate display
-        DemoSimulationEngine.catch_up_simulation(node_id=node_id)
-        return new_sess
+        enforce_node_retention(node_id, max_records=720)
+        return session
 
     @staticmethod
-    def update_session_time_scale(node_id: str = "BEHIVE-001", time_scale: float = DEFAULT_DEMO_TIME_SCALE) -> dict:
-        sess = DemoSimulationEngine.get_or_create_active_session(node_id=node_id, time_scale=time_scale)
+    def delete_node_data(node_id: str):
+        """
+        Purges all demo sessions, telemetry, alerts, and node entry for node_id.
+        """
         p = single_p()
         with get_db() as (conn, cur):
+            cur.execute(f"DELETE FROM demo_sessions WHERE node_id = {p}", [node_id])
+            cur.execute(f"DELETE FROM telemetry_hourly WHERE node_id = {p} AND source = 'demo'", [node_id])
+            cur.execute(f"DELETE FROM alerts WHERE node_id = {p} AND source = 'demo'", [node_id])
+            cur.execute(f"DELETE FROM nodes WHERE node_id = {p}", [node_id])
+            conn.commit()
+
+    @staticmethod
+    def set_scenario(
+        node_id: str = "BEHIVE-001",
+        mode: str = "normal",
+        duration_seconds: float = DEFAULT_HEAT_DURATION_SECONDS,
+        target_temp: float = DEFAULT_TARGET_TEMP,
+        speed_multiplier: float = 1.0
+    ) -> dict:
+        sess = DemoSimulationEngine.get_or_create_active_session(node_id)
+        current_state = DemoSimulationEngine.calculate_simulated_state(sess)
+        current_temp = current_state["brood_temp"]
+
+        now = datetime.utcnow()
+        now_str = format_db_time(now)
+        p = single_p()
+
+        with get_db() as (conn, cur):
             cur.execute(
-                f"UPDATE demo_sessions SET time_scale = {p} WHERE session_id = {p}",
-                (time_scale, sess["session_id"])
+                f"UPDATE demo_sessions SET "
+                f"scenario_mode = {p}, scenario_start_at = {p}, duration_seconds = {p}, "
+                f"target_temp = {p}, speed_multiplier = {p}, start_temp = {p}, "
+                f"time_scale = {p}, alerts_fired = '[]', phase = {p} "
+                f"WHERE session_id = {p}",
+                (
+                    mode, now_str, float(duration_seconds), float(target_temp),
+                    float(speed_multiplier), float(current_temp), float(speed_multiplier),
+                    mode, sess["session_id"]
+                )
             )
             conn.commit()
             cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [sess["session_id"]])
-            return as_dict(cur.fetchone())
+            updated_sess = as_dict(cur.fetchone())
+
+        return updated_sess
+
+    @staticmethod
+    def trigger_critical(node_id: str = "BEHIVE-001") -> dict:
+        """
+        Fast-forwards the scenario to ~15 simulated minutes before completion (e.g. 1h45m into 2h),
+        where brood temperature is in the critical range approaching emergency.
+        """
+        sess = DemoSimulationEngine.get_or_create_active_session(node_id)
+        duration = float(sess.get("duration_seconds") or DEFAULT_HEAT_DURATION_SECONDS)
+        speed = max(0.001, float(sess.get("speed_multiplier") or 1.0))
+        target_temp = float(sess.get("target_temp") or DEFAULT_TARGET_TEMP)
+
+        # 15 simulated minutes before completion
+        target_sim_elapsed = max(0.0, duration - (15.0 * 60.0))
+        real_seconds_ago = target_sim_elapsed / speed
+
+        now = datetime.utcnow()
+        artificial_start = now - timedelta(seconds=real_seconds_ago)
+        start_str = format_db_time(artificial_start)
+        p = single_p()
+
+        with get_db() as (conn, cur):
+            cur.execute(
+                f"UPDATE demo_sessions SET "
+                f"scenario_mode = 'heat', scenario_start_at = {p}, "
+                f"duration_seconds = {p}, target_temp = {p}, phase = 'heat' "
+                f"WHERE session_id = {p}",
+                (start_str, duration, target_temp, sess["session_id"])
+            )
+            conn.commit()
+            cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [sess["session_id"]])
+            updated_sess = as_dict(cur.fetchone())
+
+        return updated_sess
 
     @staticmethod
     def calculate_simulated_state(session: dict, target_time: Optional[datetime] = None) -> dict:
         if target_time is None:
             target_time = datetime.utcnow()
 
-        started_at_raw = session["started_at"]
-        if isinstance(started_at_raw, str):
-            try:
-                started_at = datetime.fromisoformat(started_at_raw.replace("Z", "+00:00"))
-            except ValueError:
-                started_at = datetime.strptime(started_at_raw[:19], "%Y-%m-%d %H:%M:%S")
-        else:
-            started_at = started_at_raw
+        start_time = parse_iso_or_sql_time(session.get("scenario_start_at") or session.get("started_at"))
+        speed = float(session.get("speed_multiplier") or session.get("time_scale") or 1.0)
+        scenario_mode = session.get("scenario_mode") or "normal"
+        duration_sec = float(session.get("duration_seconds") or DEFAULT_HEAT_DURATION_SECONDS)
+        target_temp = float(session.get("target_temp") or DEFAULT_TARGET_TEMP)
+        start_temp = float(session.get("start_temp") or 35.0)
 
-        time_scale = float(session.get("time_scale", DEFAULT_DEMO_TIME_SCALE))
-        elapsed_real_seconds = max(0.0, (target_time - started_at).total_seconds())
-        elapsed_sim_seconds = elapsed_real_seconds * time_scale
+        elapsed_real_seconds = max(0.0, (target_time - start_time).total_seconds())
+        elapsed_sim_seconds = elapsed_real_seconds * speed
         elapsed_sim_hours = elapsed_sim_seconds / 3600.0
+        simulated_time = start_time + timedelta(seconds=elapsed_sim_seconds)
 
-        # Determine Phase & Values
-        if elapsed_sim_hours < NORMAL_PHASE_DURATION_HOURS:
-            phase = "phase1_healthy"
-            progress = elapsed_sim_hours / NORMAL_PHASE_DURATION_HOURS
-            
-            # Phase 1: Healthy smooth fluctuations around 34.8C - 35.3C
-            sin_var = 0.35 * math.sin(2 * math.pi * elapsed_sim_hours / 6.0)
-            cos_var = 0.15 * math.cos(elapsed_sim_hours * 2.1)
-            brood_temp = round(35.0 + sin_var + cos_var, 1)
+        h = simulated_time.hour
 
-            humidity = round(63.0 - 4.0 * math.sin(elapsed_sim_hours / 3.0), 1)
-            ambient_temp = round(24.0 + 5.0 * math.sin(elapsed_sim_hours / 4.0), 1)
-            ai_score = round(0.08 + 0.05 * math.sin(elapsed_sim_hours * 1.5) + 0.03 * math.cos(elapsed_sim_hours), 2)
-            ai_score = max(0.05, min(0.24, ai_score))
-            pressure = round(1012.8 + 1.2 * math.cos(elapsed_sim_hours / 3.0), 1)
-            gas_resistance = round(42.5 + 1.8 * math.sin(elapsed_sim_hours / 5.0), 1)
-        else:
-            ramp_elapsed_hours = elapsed_sim_hours - NORMAL_PHASE_DURATION_HOURS
-            ramp_duration_hours = TEMPERATURE_RAMP_DURATION_MINUTES / 60.0 # 1.0 hour
-            ramp_progress = min(1.0, ramp_elapsed_hours / ramp_duration_hours)
+        if scenario_mode == "heat":
+            progress = min(1.0, max(0.0, elapsed_sim_seconds / duration_sec))
+            raw_temp = start_temp + progress * (target_temp - start_temp)
+            # Subtle smooth oscillation
+            noise = 0.08 * math.sin(elapsed_sim_seconds / 180.0)
+            brood_temp = round(min(target_temp + 0.5, max(34.0, raw_temp + noise)), 1)
 
-            if ramp_progress < 1.0:
-                phase = "phase2_ramp"
+            # Plausible humidity decline from ~68% toward 55–60%
+            humidity = round(max(52.0, min(70.0, 68.0 - progress * 12.0 + 0.5 * math.cos(elapsed_sim_seconds / 120.0))), 1)
+
+            # Ambient rises moderately, secondary to brood temp
+            ambient_temp = round(27.5 + progress * 6.0 + 1.2 * math.sin(2 * math.pi * (h - 8) / 24), 1)
+
+            # Pressure and gas
+            pressure = round(1013.0 - progress * 4.0 + 0.5 * math.sin(elapsed_sim_seconds / 600.0), 1)
+            gas_resistance = round(max(22.0, 42.0 - progress * 16.0), 1)
+
+            # Anomaly score: consistent monotonic trend with temperature
+            # 34-36: 0.05-0.20
+            # 36-38: 0.50-0.69
+            # 38-40: 0.70-0.89
+            # > 40: >= 0.90
+            if brood_temp <= 36.0:
+                ai_score = round(0.08 + (brood_temp - 34.0) * 0.05, 2)
+                ai_score = max(0.05, min(0.20, ai_score))
+            elif brood_temp <= 38.0:
+                fraction = (brood_temp - 36.0) / 2.0
+                ai_score = round(0.50 + fraction * 0.19, 2)
+            elif brood_temp <= 40.0:
+                fraction = (brood_temp - 38.0) / 2.0
+                ai_score = round(0.70 + fraction * 0.19, 2)
             else:
-                phase = "phase2_emergency"
+                ai_score = round(min(0.99, 0.90 + (brood_temp - 40.0) * 0.04), 2)
 
-            # Phase 2 Ramp: 35.0C -> 42.0C over 1 simulated hour
-            base_temp = 35.0
-            target_temp = 42.0
-            noise = 0.12 * math.sin(ramp_elapsed_hours * 18.0)
-            raw_temp = base_temp + ramp_progress * (target_temp - base_temp) + noise
-            brood_temp = round(min(42.3, max(34.8, raw_temp)), 1)
-
-            humidity = round(max(45.0, 63.0 - ramp_progress * 16.0 + 1.0 * math.cos(ramp_elapsed_hours * 10)), 1)
-            ambient_temp = round(28.0 + ramp_progress * 6.0, 1)
-
-            raw_ai = 0.15 + ramp_progress * 0.82 + 0.02 * math.sin(ramp_elapsed_hours * 20)
-            ai_score = round(min(1.0, max(0.12, raw_ai)), 2)
-
-            pressure = round(1012.8 - ramp_progress * 3.5, 1)
-            gas_resistance = round(max(20.0, 42.5 - ramp_progress * 18.0), 1)
-
-        # Status & Interpretation Range Mapping (Spec section 6)
-        if brood_temp >= 40.0:
-            status = "EMERGENCY" if brood_temp >= 40.5 else "CRITICAL"
-        elif brood_temp >= 38.0:
-            status = "CRITICAL"
-        elif brood_temp > 37.0:
-            status = "HEAT WARNING"
-        elif brood_temp >= 34.0 and brood_temp <= 36.0:
-            status = "HEALTHY"
-        elif brood_temp >= 32.0 and brood_temp < 34.0:
-            status = "MONITOR"
-        elif brood_temp >= 30.0 and brood_temp < 32.0:
-            status = "WARNING"
-        elif brood_temp < 30.0:
-            status = "CRITICAL"
         else:
-            status = "HEALTHY"
+            # Normal mode: stable homeostasis around 35.0 °C
+            sin_var = 0.35 * math.sin(2 * math.pi * (h - 6) / 24)
+            cos_var = 0.12 * math.cos(elapsed_sim_seconds / 7200.0)
+            brood_temp = round(35.0 + sin_var + cos_var, 1)
+            brood_temp = max(34.4, min(35.6, brood_temp))
+
+            humidity = round(66.0 - 3.0 * math.sin(2 * math.pi * (h - 6) / 24), 1)
+            humidity = max(62.0, min(70.0, humidity))
+
+            ambient_temp = round(28.0 + 2.5 * math.sin(2 * math.pi * (h - 8) / 24), 1)
+            ambient_temp = max(25.0, min(31.0, ambient_temp))
+
+            pressure = round(1012.5 + 1.8 * math.sin(2 * math.pi * h / 24), 1)
+            gas_resistance = round(42.0 + 1.2 * math.sin(2 * math.pi * h / 24), 1)
+            ai_score = round(0.08 + 0.04 * math.sin(h * 1.5) + 0.02 * math.cos(h), 2)
+            ai_score = max(0.05, min(0.20, ai_score))
+
+        # Temperature status mapping (Section 2)
+        # 34–36 °C: Normal
+        # 32–34 °C: Monitor
+        # 30–32 °C: Warning
+        # below 30 °C: Critical
+        # 36–38 °C: Warning
+        # 38–40 °C: Critical
+        # above 40 °C: Emergency
+        if brood_temp > 40.0:
+            status = "Emergency"
+        elif brood_temp >= 38.0:
+            status = "Critical"
+        elif brood_temp > 36.0:
+            status = "Warning"
+        elif brood_temp >= 34.0:
+            status = "Normal"
+        elif brood_temp >= 32.0:
+            status = "Monitor"
+        elif brood_temp >= 30.0:
+            status = "Warning"
+        else:
+            status = "Critical"
 
         return {
-            "session_id": session["session_id"],
-            "node_id": session["node_id"],
-            "elapsed_real_seconds": elapsed_real_seconds,
-            "elapsed_sim_seconds": elapsed_sim_seconds,
+            "session_id": session.get("session_id", ""),
+            "node_id": session.get("node_id", "BEHIVE-001"),
+            "scenario_mode": scenario_mode,
+            "speed_multiplier": speed,
+            "elapsed_real_seconds": round(elapsed_real_seconds, 1),
+            "elapsed_sim_seconds": round(elapsed_sim_seconds, 1),
             "elapsed_sim_hours": round(elapsed_sim_hours, 2),
-            "simulated_timestamp": target_time,
-            "display_time": target_time.strftime("%b %d, %H:%M"),
-            "phase": phase,
+            "simulated_timestamp": simulated_time.isoformat(),
+            "display_time": simulated_time.strftime("%b %d, %H:%M"),
             "brood_temp": brood_temp,
             "humidity": humidity,
             "ambient_temp": ambient_temp,
@@ -196,93 +369,99 @@ class DemoSimulationEngine:
     @staticmethod
     def catch_up_simulation(node_id: str = "BEHIVE-001") -> dict:
         """
-        Calculates and records all telemetry steps up to current server time for the active session.
-        Evaluates single-fire alert thresholds.
+        Advances the simulation to the current server time:
+        1. Evaluates current instantaneous state.
+        2. Materializes any elapsed hourly intervals into telemetry_hourly (source='demo').
+        3. Updates nodes table.
+        4. Evaluates single-fire alert transitions without duplicates.
+        5. Maintains 720-hour rolling retention per node.
         """
         sess = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
-        session_id = sess["session_id"]
-        started_at_raw = sess["started_at"]
-
-        if isinstance(started_at_raw, str):
-            try:
-                started_at = datetime.fromisoformat(started_at_raw.replace("Z", "+00:00"))
-            except ValueError:
-                started_at = datetime.strptime(started_at_raw[:19], "%Y-%m-%d %H:%M:%S")
-        else:
-            started_at = started_at_raw
-
-        time_scale = float(sess.get("time_scale", DEFAULT_DEMO_TIME_SCALE))
         now = datetime.utcnow()
-        elapsed_real_sec = max(0.0, (now - started_at).total_seconds())
-        elapsed_sim_min = (elapsed_real_sec * time_scale) / 60.0
-
+        session_id = sess["session_id"]
+        speed = float(sess.get("speed_multiplier") or sess.get("time_scale") or 1.0)
         p = single_p()
+
+        # Instantaneous reading at now
+        current_state = DemoSimulationEngine.calculate_simulated_state(sess, target_time=now)
+        temp = current_state["brood_temp"]
+        status = current_state["status"]
+        ai_score = current_state["ai_score"]
+        now_ts = format_db_time(now)
+
+        # Check hourly catchup points to persist
+        last_hourly_raw = sess.get("last_persisted_hourly_at")
+        last_hourly = parse_iso_or_sql_time(last_hourly_raw) if last_hourly_raw else now.replace(minute=0, second=0, microsecond=0)
+
+        # Current simulated timestamp
+        start_time = parse_iso_or_sql_time(sess.get("scenario_start_at") or sess.get("started_at"))
+        elapsed_real_sec = max(0.0, (now - start_time).total_seconds())
+        current_sim_time = start_time + timedelta(seconds=elapsed_real_sec * speed)
+
+        # Generate any hourly readings between last_hourly and current_sim_time
+        hourly_readings_to_add = []
+        next_hour = last_hourly.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+
+        # Limit to 48 catchup points in one call to keep responsiveness high
+        while next_hour <= current_sim_time and len(hourly_readings_to_add) < 48:
+            # Find the real time that corresponds to this simulated next_hour
+            sim_sec_from_start = (next_hour - start_time).total_seconds()
+            real_sec_offset = sim_sec_from_start / speed if speed > 0 else 0
+            step_real_time = start_time + timedelta(seconds=real_sec_offset)
+
+            st = DemoSimulationEngine.calculate_simulated_state(sess, target_time=step_real_time)
+            ts_val = format_db_time(next_hour)
+            disp_time = next_hour.strftime("%b %d, %H:00")
+
+            hourly_readings_to_add.append((
+                session_id, node_id, ts_val, disp_time,
+                st["brood_temp"], st["humidity"], st["ambient_temp"],
+                st["ai_score"], st["pressure"], st["gas_resistance"],
+                st["status"], "demo"
+            ))
+            next_hour += timedelta(hours=1)
+
         with get_db() as (conn, cur):
-            # Check how many readings exist for this session
-            cur.execute(f"SELECT COUNT(*) FROM telemetry_hourly WHERE session_id = {p}", [session_id])
-            existing_count = first_value(cur.fetchone()) or 0
-
-            # Step interval in simulated minutes
-            step_sim_min = SIMULATED_STEP_MINUTES
-            target_total_steps = max(1, int(elapsed_sim_min // step_sim_min) + 1)
-
-            # Limit catchup steps to prevent huge query bloat
-            steps_to_generate = min(150, target_total_steps - existing_count)
-
-            if steps_to_generate > 0:
-                new_readings = []
-                for i in range(existing_count, existing_count + steps_to_generate):
-                    sim_mins_offset = i * step_sim_min
-                    real_sec_offset = (sim_mins_offset * 60.0) / time_scale
-                    step_time = started_at + timedelta(seconds=real_sec_offset)
-
-                    st = DemoSimulationEngine.calculate_simulated_state(sess, target_time=step_time)
-                    ts_val = step_time if USE_POSTGRES else step_time.strftime("%Y-%m-%d %H:%M:%S")
-
-                    new_readings.append((
-                        session_id, node_id, ts_val, st["display_time"],
-                        st["brood_temp"], st["humidity"], st["ambient_temp"],
-                        st["ai_score"], st["pressure"], st["gas_resistance"],
-                        st["status"], "demo"
-                    ))
-
-                insert_sql = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
+            # Insert any missing hourly persisted records
+            if hourly_readings_to_add:
+                insert_sql = (
+                    f"INSERT INTO telemetry_hourly "
+                    f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+                    f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+                    f"VALUES ({placeholders(12)})"
+                )
                 if USE_POSTGRES:
                     import psycopg2.extras
-                    psycopg2.extras.execute_batch(
-                        cur,
-                        f"INSERT INTO telemetry_hourly "
-                        f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
-                        f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
-                        f"VALUES ({placeholders(12)})",
-                        new_readings, page_size=200
-                    )
+                    psycopg2.extras.execute_batch(cur, insert_sql, hourly_readings_to_add, page_size=200)
                 else:
-                    cur.executemany(
-                        f"INSERT INTO telemetry_hourly "
-                        f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
-                        f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
-                        f"VALUES ({placeholders(12)})",
-                        new_readings
-                    )
-                conn.commit()
+                    cur.executemany(insert_sql, hourly_readings_to_add)
 
-            # Get current instantaneous state
-            current_state = DemoSimulationEngine.calculate_simulated_state(sess, target_time=now)
-            
-            # Update Node record in database
+                last_persisted = format_db_time(next_hour - timedelta(hours=1))
+                cur.execute(
+                    f"UPDATE demo_sessions SET last_persisted_hourly_at = {p} WHERE session_id = {p}",
+                    (last_persisted, session_id)
+                )
+
+            # Update nodes table with latest instantaneous sensor sample
             insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-            conflict_node = "ON CONFLICT (node_id) DO UPDATE SET brood_temp = EXCLUDED.brood_temp, ai_score = EXCLUDED.ai_score, overall_status = EXCLUDED.overall_status, last_updated = EXCLUDED.last_updated" if USE_POSTGRES else ""
-            now_ts = now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S")
+            conflict_node = (
+                "ON CONFLICT (node_id) DO UPDATE SET "
+                "overall_status = EXCLUDED.overall_status, brood_temp = EXCLUDED.brood_temp, "
+                "ai_score = EXCLUDED.ai_score, last_updated = EXCLUDED.last_updated"
+                if USE_POSTGRES else ""
+            )
             cur.execute(
                 f"{insert_node} INTO nodes "
-                f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, battery_mv, signal_dbm, snr_db, last_updated, connection_status) "
+                f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, battery_mv, "
+                f"signal_dbm, snr_db, last_updated, connection_status) "
                 f"VALUES ({placeholders(11)}) {conflict_node}",
-                (node_id, "Main Hive", current_state["status"], current_state["brood_temp"],
-                 current_state["ai_score"], 87, 3910, -82, 9.2, now_ts, "Connected via LoRa Gateway (Demo)")
+                (
+                    node_id, "Main Hive", status, temp, ai_score,
+                    87, 3910, -82, 9.2, now_ts, "Connected via LoRa Gateway (Demo)"
+                )
             )
 
-            # Evaluate Alerts
+            # Single-fire threshold alert transitions (Avoid duplicate alerts for the same state transition)
             alerts_fired_raw = sess.get("alerts_fired", "[]")
             try:
                 alerts_fired = set(json.loads(alerts_fired_raw) if isinstance(alerts_fired_raw, str) else alerts_fired_raw)
@@ -290,58 +469,39 @@ class DemoSimulationEngine:
                 alerts_fired = set()
 
             new_alerts = []
-            sim_hrs = current_state["elapsed_sim_hours"]
-            temp = current_state["brood_temp"]
+            scenario_mode = sess.get("scenario_mode", "normal")
 
-            # 1. Early Temperature Anomaly (> 37.0C)
-            if temp > 37.0 and "early_anomaly" not in alerts_fired:
-                alerts_fired.add("early_anomaly")
-                new_alerts.append((
-                    f"evt-{session_id[:6]}-1", session_id, node_id, "Warning",
-                    "Early Temperature Anomaly",
-                    f"{temp}°C • AI Score {current_state['ai_score']} • Unusual temperature rise detected above normal baseline",
-                    now_ts, 0, "", "demo"
-                ))
+            # Only evaluate scenario alerts if in heat mode or temp has risen
+            if scenario_mode == "heat" or temp > 36.5:
+                # 1. Warning event when threshold is crossed (> 37.0 °C)
+                if temp > 37.0 and "warning_threshold" not in alerts_fired:
+                    alerts_fired.add("warning_threshold")
+                    new_alerts.append((
+                        f"evt-{session_id[:6]}-warn", session_id, node_id, "Warning",
+                        "Heat Stress Warning",
+                        f"{temp}°C • AI Score {ai_score} • Hive temperature entered warning range. Inspect hive ventilation.",
+                        now_ts, 0, "", "demo"
+                    ))
 
-            # 2. Heat Stress Warning (>= 38.0C)
-            if temp >= 38.0 and "heat_warning" not in alerts_fired:
-                alerts_fired.add("heat_warning")
-                new_alerts.append((
-                    f"evt-{session_id[:6]}-2", session_id, node_id, "Warning",
-                    "Heat Stress Warning",
-                    f"{temp}°C • AI Score {current_state['ai_score']} • Hive temperature has entered heat stress range",
-                    now_ts, 0, "", "demo"
-                ))
+                # 2. Critical event when critical threshold is crossed (>= 38.0 °C or pre-alert)
+                if temp >= 38.0 and "critical_threshold" not in alerts_fired:
+                    alerts_fired.add("critical_threshold")
+                    new_alerts.append((
+                        f"evt-{session_id[:6]}-crit", session_id, node_id, "Critical",
+                        "Critical Hive Temperature",
+                        f"{temp}°C • AI Score {ai_score} • Hive temperature is approaching emergency range. Inspect ventilation immediately.",
+                        now_ts, 0, "", "demo"
+                    ))
 
-            # 3. Critical Overheating (>= 40.0C)
-            if temp >= 40.0 and "critical_overheating" not in alerts_fired:
-                alerts_fired.add("critical_overheating")
-                new_alerts.append((
-                    f"evt-{session_id[:6]}-3", session_id, node_id, "Critical",
-                    "Critical Overheating",
-                    f"{temp}°C • AI Score {current_state['ai_score']} • Severe hive overheating detected",
-                    now_ts, 0, "", "demo"
-                ))
-
-            # 4. Pre-Emergency Warning (15 sim mins before 60-min ramp completes; sim_hrs >= 20.75)
-            if sim_hrs >= (NORMAL_PHASE_DURATION_HOURS + (PRE_EMERGENCY_WARNING_MINUTES / 60.0)) and "pre_emergency" not in alerts_fired:
-                alerts_fired.add("pre_emergency")
-                new_alerts.append((
-                    f"evt-{session_id[:6]}-4", session_id, node_id, "Critical",
-                    "HIVE CRITICAL: Rapid Temperature Rise",
-                    f"{temp}°C • AI Score {current_state['ai_score']} • Emergency thermal stress imminent! 15 minutes lead time warning.",
-                    now_ts, 0, "", "demo"
-                ))
-
-            # 5. Emergency State (42.0C or 21 sim hrs)
-            if (temp >= 41.8 or sim_hrs >= (NORMAL_PHASE_DURATION_HOURS + (TEMPERATURE_RAMP_DURATION_MINUTES / 60.0))) and "emergency" not in alerts_fired:
-                alerts_fired.add("emergency")
-                new_alerts.append((
-                    f"evt-{session_id[:6]}-5", session_id, node_id, "Emergency",
-                    "🚨 HIVE EMERGENCY: Severe Overheating",
-                    f"{temp}°C • AI Score {current_state['ai_score']} • Severe overheating! Immediate beekeeper intervention required.",
-                    now_ts, 0, "", "demo"
-                ))
+                # 3. Emergency event when temperature exceeds 40.0 °C
+                if temp > 40.0 and "emergency_threshold" not in alerts_fired:
+                    alerts_fired.add("emergency_threshold")
+                    new_alerts.append((
+                        f"evt-{session_id[:6]}-emerg", session_id, node_id, "Emergency",
+                        "Emergency: Hive Overheating",
+                        f"{temp}°C • AI Score {ai_score} • Brood temperature has exceeded 40°C. Immediate inspection required.",
+                        now_ts, 0, "", "demo"
+                    ))
 
             if new_alerts:
                 insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
@@ -351,11 +511,20 @@ class DemoSimulationEngine:
                     f"VALUES ({placeholders(10)})",
                     new_alerts
                 )
-                cur.execute(
-                    f"UPDATE demo_sessions SET phase = {p}, alerts_fired = {p} WHERE session_id = {p}",
-                    (current_state["phase"], json.dumps(list(alerts_fired)), session_id)
-                )
-                conn.commit()
+
+            # Update session with fired alerts list and phase
+            cur.execute(
+                f"UPDATE demo_sessions SET alerts_fired = {p}, phase = {p}, last_sample_at = {p} "
+                f"WHERE session_id = {p}",
+                (json.dumps(list(alerts_fired)), status.lower(), now_ts, session_id)
+            )
+
+            conn.commit()
+
+        enforce_node_retention(node_id, max_records=720)
 
         current_state["alerts_fired"] = list(alerts_fired)
+        current_state["new_alerts"] = [
+            {"id": a[0], "severity": a[3], "title": a[4], "detail": a[5]} for a in new_alerts
+        ]
         return current_state

@@ -68,5 +68,7 @@ BeHive/
 - **Gateway**: `cd gateway && pip install -r requirements.txt && python main.py`
 - **Mobile**: Open `mobile/android` in Android Studio and build target APK.
 - **Web Demo**: Open `mobile/web/index.html` in any modern browser.
+- **IEEE Live Demo Simulation**: Run `python Backend/behive_demo.py --help` (requires `DEMO_CONTROLS_ENABLED=true` on Backend). See [Backend/README.md](file:///c:/Users/nandhini/Desktop/hacks%20n%20prg/BeHive-1/Backend/README.md) for full commands and PowerShell scripts.
 
-For complete documentation on deployment, data flow, and architecture, refer to the [docs](file:///c:/Users/nandhini/Desktop/hacks%20n%20prg/BeHive-main/BeHive-main/docs/architecture.md) directory.
+For complete documentation on deployment, data flow, and architecture, refer to the [docs](file:///c:/Users/nandhini/Desktop/hacks%20n%20prg/BeHive-1/docs/architecture.md) directory.
+

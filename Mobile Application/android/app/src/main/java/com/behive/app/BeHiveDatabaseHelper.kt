@@ -120,64 +120,40 @@ class BeHiveDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
         }
         db.insert(TABLE_NODES, null, nodeValues)
 
-        // One hourly aggregate for every hour in the preceding 30 days.
-        // Raw packets may arrive every 30–45 seconds, but are never stored here.
+        // Exactly 24 hourly normal readings (previous 24 hours).
         val utc = TimeZone.getTimeZone("UTC")
         val now = Calendar.getInstance(utc).apply {
             set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
         val displayFormatter = SimpleDateFormat("MMM d, HH:00", Locale.US).apply { timeZone = utc }
-        for (hoursAgo in 719 downTo 0) {
+        for (hoursAgo in 23 downTo 0) {
             val sample = (now.clone() as Calendar).apply { add(Calendar.HOUR_OF_DAY, -hoursAgo) }
             val hour = sample.get(Calendar.HOUR_OF_DAY)
             val day = sample.get(Calendar.DAY_OF_MONTH)
-            var brood = 34.6 + 0.15 * sin(2 * PI * hour / 24.0)
-            val humidity = 68.0 - 5.0 * sin(2 * PI * (hour - 8) / 24.0)
-            val ambient = 24.0 + 7.0 * sin(2 * PI * (hour - 8) / 24.0)
-            val pressure = 1012.8 + 1.5 * sin(2 * PI * (day % 7) / 7.0)
-            val gas = 42.1 + 2.0 * cos(2 * PI * hour / 24.0)
-            var aiScore = 0.10 + 0.05 * sin(hour.toDouble())
-            var readingStatus = "Normal"
-            if (hoursAgo == 4 || hoursAgo == 5) {
-                brood = if (hoursAgo == 4) 31.7 else 32.2; aiScore = if (hoursAgo == 4) 0.94 else 0.82; readingStatus = "Critical"
-            } else if (hoursAgo == 26 || hoursAgo == 72) {
-                brood = if (hoursAgo == 26) 33.8 else 33.9; aiScore = if (hoursAgo == 26) 0.68 else 0.64; readingStatus = "Warning"
-            }
+            val brood = (35.0 + 0.38 * sin(2 * PI * (hour - 6) / 24.0) + 0.12 * cos(hour * 0.7)).coerceIn(34.4, 35.6)
+            val humidity = (66.0 - 3.2 * sin(2 * PI * (hour - 6) / 24.0) + 0.8 * cos(hour * 1.1)).coerceIn(62.0, 70.0)
+            val ambient = (28.0 + 2.8 * sin(2 * PI * (hour - 8) / 24.0)).coerceIn(25.0, 31.0)
+            val pressure = (1012.5 + 2.2 * sin(2 * PI * (hour + day) / 24.0)).coerceIn(1009.0, 1016.0)
+            val gas = 42.0 + 1.5 * sin(2 * PI * hour / 24.0)
+            val aiScore = (0.10 + 0.04 * sin(hour * 1.5) + 0.02 * cos(hour.toDouble())).coerceIn(0.05, 0.20)
+            val readingStatus = "Normal"
+
             val cv = ContentValues().apply {
                 put("node_id", "BEHIVE-001")
                 put("timestamp", displayFormatter.format(sample.time))
                 put("relative_time", if (hoursAgo == 0) "Just now" else "$hoursAgo h ago")
-                put("brood_temp", brood)
-                put("humidity", humidity)
-                put("ambient_temp", ambient)
-                put("ai_score", aiScore)
-                put("pressure", pressure)
-                put("gas_resistance", gas)
+                put("brood_temp", Math.round(brood * 10.0) / 10.0)
+                put("humidity", Math.round(humidity * 10.0) / 10.0)
+                put("ambient_temp", Math.round(ambient * 10.0) / 10.0)
+                put("ai_score", Math.round(aiScore * 100.0) / 100.0)
+                put("pressure", Math.round(pressure * 10.0) / 10.0)
+                put("gas_resistance", Math.round(gas * 10.0) / 10.0)
                 put("status", readingStatus)
             }
             db.insert(TABLE_TELEMETRY, null, cv)
         }
 
-        // Seed Alerts
-        val alerts: List<Array<Any>> = listOf(
-            arrayOf<Any>("1", "BEHIVE-001", "Critical", "Rapid Temperature Drop", "31.7°C • AI Anomaly Score: 0.94 • Inspect hive immediately", "Sep 5, 14:32", 0, ""),
-            arrayOf<Any>("2", "BEHIVE-001", "Warning", "Unusual Thermal Variation", "33.8°C • AI Anomaly Score: 0.68 • Transient draft detected", "Sep 4, 11:15", 0, ""),
-            arrayOf<Any>("3", "BEHIVE-001", "Normal", "Hive Returned to Normal", "34.6°C • AI Anomaly Score: 0.12 • Homeostasis recovered", "Sep 3, 08:00", 1, "Verified cluster active")
-        )
-
-        for (a in alerts) {
-            val cv = ContentValues().apply {
-                put("id", a[0] as String)
-                put("node_id", a[1] as String)
-                put("severity", a[2] as String)
-                put("title", a[3] as String)
-                put("detail", a[4] as String)
-                put("timestamp", a[5] as String)
-                put("is_acknowledged", a[6] as Int)
-                put("operator_note", a[7] as String)
-            }
-            db.insert(TABLE_ALERTS, null, cv)
-        }
+        // Normal baseline starts with zero alerts seeded.
 
         // Seed System Info
         val sysConfig = mapOf(
@@ -239,6 +215,64 @@ class BeHiveDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
             put("name", newName)
         }
         db.update(TABLE_NODES, cv, "node_id = ?", arrayOf(nodeId))
+    }
+
+    fun deleteNodeData(nodeId: String = "BEHIVE-001") {
+        val db = writableDatabase
+        db.delete(TABLE_TELEMETRY, "node_id = ?", arrayOf(nodeId))
+        db.delete(TABLE_ALERTS, "node_id = ?", arrayOf(nodeId))
+        val cv = ContentValues().apply {
+            put("is_paired", 0)
+            put("overall_status", "Normal")
+            put("brood_temp", 35.0)
+            put("ai_score", 0.10)
+        }
+        db.update(TABLE_NODES, cv, "node_id = ?", arrayOf(nodeId))
+    }
+
+    fun resetNodeBaseline(nodeId: String = "BEHIVE-001") {
+        val db = writableDatabase
+        db.delete(TABLE_TELEMETRY, "node_id = ?", arrayOf(nodeId))
+        db.delete(TABLE_ALERTS, "node_id = ?", arrayOf(nodeId))
+
+        val utc = TimeZone.getTimeZone("UTC")
+        val now = Calendar.getInstance(utc).apply {
+            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val displayFormatter = SimpleDateFormat("MMM d, HH:00", Locale.US).apply { timeZone = utc }
+        for (hoursAgo in 23 downTo 0) {
+            val sample = (now.clone() as Calendar).apply { add(Calendar.HOUR_OF_DAY, -hoursAgo) }
+            val hour = sample.get(Calendar.HOUR_OF_DAY)
+            val day = sample.get(Calendar.DAY_OF_MONTH)
+            val brood = (35.0 + 0.38 * sin(2 * PI * (hour - 6) / 24.0) + 0.12 * cos(hour * 0.7)).coerceIn(34.4, 35.6)
+            val humidity = (66.0 - 3.2 * sin(2 * PI * (hour - 6) / 24.0) + 0.8 * cos(hour * 1.1)).coerceIn(62.0, 70.0)
+            val ambient = (28.0 + 2.8 * sin(2 * PI * (hour - 8) / 24.0)).coerceIn(25.0, 31.0)
+            val pressure = (1012.5 + 2.2 * sin(2 * PI * (hour + day) / 24.0)).coerceIn(1009.0, 1016.0)
+            val gas = 42.0 + 1.5 * sin(2 * PI * hour / 24.0)
+            val aiScore = (0.10 + 0.04 * sin(hour * 1.5) + 0.02 * cos(hour.toDouble())).coerceIn(0.05, 0.20)
+
+            val cv = ContentValues().apply {
+                put("node_id", nodeId)
+                put("timestamp", displayFormatter.format(sample.time))
+                put("relative_time", if (hoursAgo == 0) "Just now" else "$hoursAgo h ago")
+                put("brood_temp", Math.round(brood * 10.0) / 10.0)
+                put("humidity", Math.round(humidity * 10.0) / 10.0)
+                put("ambient_temp", Math.round(ambient * 10.0) / 10.0)
+                put("ai_score", Math.round(aiScore * 100.0) / 100.0)
+                put("pressure", Math.round(pressure * 10.0) / 10.0)
+                put("gas_resistance", Math.round(gas * 10.0) / 10.0)
+                put("status", "Normal")
+            }
+            db.insert(TABLE_TELEMETRY, null, cv)
+        }
+
+        val nodeCv = ContentValues().apply {
+            put("is_paired", 1)
+            put("overall_status", "Normal")
+            put("brood_temp", 35.0)
+            put("ai_score", 0.10)
+        }
+        db.update(TABLE_NODES, nodeCv, "node_id = ?", arrayOf(nodeId))
     }
 
     fun getAllReadings(

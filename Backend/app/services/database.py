@@ -133,132 +133,163 @@ def init_db():
             except Exception:
                 pass
 
-        cur.execute("SELECT COUNT(*) AS n FROM telemetry_hourly")
+        demo_session_alters = [
+            ("scenario_mode", "TEXT DEFAULT 'normal'"),
+            ("scenario_start_at", "TIMESTAMPTZ" if USE_POSTGRES else "TEXT"),
+            ("duration_seconds", "FLOAT DEFAULT 7200.0" if USE_POSTGRES else "REAL DEFAULT 7200.0"),
+            ("target_temp", "FLOAT DEFAULT 42.0" if USE_POSTGRES else "REAL DEFAULT 42.0"),
+            ("speed_multiplier", "FLOAT DEFAULT 1.0" if USE_POSTGRES else "REAL DEFAULT 1.0"),
+            ("start_temp", "FLOAT DEFAULT 35.0" if USE_POSTGRES else "REAL DEFAULT 35.0"),
+            ("last_sample_at", "TIMESTAMPTZ" if USE_POSTGRES else "TEXT"),
+            ("last_persisted_hourly_at", "TIMESTAMPTZ" if USE_POSTGRES else "TEXT"),
+        ]
+        for col, col_type in demo_session_alters:
+            try:
+                cur.execute(f"ALTER TABLE demo_sessions ADD COLUMN {col} {col_type}")
+                conn.commit()
+            except Exception:
+                pass
+
+        insert_user = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+        user_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
+        cur.execute(
+            f"{insert_user} INTO demo_users "
+            f"(email,password_hash,display_name,role,is_active) "
+            f"VALUES ({placeholders(5)}) {user_conflict}",
+            (DEMO_LOGIN_EMAIL, demo_password_hash(), "BeHive Demo Beekeeper", "operator", 1),
+        )
+        insert_profile = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+        profile_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
+        now_val = now_expr() if USE_POSTGRES else datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute(
+            f"{insert_profile} INTO user_profiles "
+            f"(user_id, name, email, phone, place, profile_image_url, created_at, updated_at) "
+            f"VALUES ({placeholders(8)}) {profile_conflict}",
+            ("usr_demo_beekeeper", "BeHive Demo Beekeeper", DEMO_LOGIN_EMAIL, "+1 (555) 019-2834", "San Francisco, CA", "",
+             now_val, now_val)
+        )
+        conn.commit()
+
+        cur.execute("SELECT COUNT(*) AS n FROM telemetry_hourly WHERE node_id = 'BEHIVE-001'")
         count = first_value(cur.fetchone()) or 0
-        if count < 100:
-            seed_data(conn, cur)
-            conn.commit()
-        else:
-            insert_user = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-            user_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
-            cur.execute(
-                f"{insert_user} INTO demo_users "
-                f"(email,password_hash,display_name,role,is_active) "
-                f"VALUES ({placeholders(5)}) {user_conflict}",
-                (DEMO_LOGIN_EMAIL, demo_password_hash(), "BeHive Demo Beekeeper", "operator", 1),
-            )
-            insert_profile = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-            profile_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
-            cur.execute(
-                f"{insert_profile} INTO user_profiles "
-                f"(user_id, name, email, phone, place, profile_image_url, created_at, updated_at) "
-                f"VALUES ({placeholders(8)}) {profile_conflict}",
-                ("usr_demo_beekeeper", "BeHive Demo Beekeeper", DEMO_LOGIN_EMAIL, "+1 (555) 019-2834", "San Francisco, CA", "",
-                 now_expr() if USE_POSTGRES else datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                 now_expr() if USE_POSTGRES else datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"))
-            )
+        if count == 0:
+            seed_initial_node(conn, cur, "BEHIVE-001")
             conn.commit()
 
-def seed_data(conn, cur):
-    cur.execute("DELETE FROM telemetry_hourly")
-    cur.execute("DELETE FROM nodes")
-    cur.execute("DELETE FROM alerts")
-    cur.execute("DELETE FROM demo_users")
-
-    now = datetime.utcnow()
+def seed_initial_node(conn, cur, node_id: str = "BEHIVE-001"):
+    """
+    Seeds a node with exactly 24 hours of normal baseline telemetry and 0 alerts.
+    """
+    now = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
     p = single_p()
     insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
     conflict_node = "ON CONFLICT (node_id) DO NOTHING" if USE_POSTGRES else ""
+    now_ts = now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S")
 
     cur.execute(
         f"{insert_node} INTO nodes "
         f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, "
         f"battery_mv, signal_dbm, snr_db, last_updated, connection_status) "
-        f"VALUES ({placeholders(9)}, {now_expr()}, {p}) {conflict_node}",
-        ("BEHIVE-001", "Main Hive", "Normal", 34.7, 0.12,
-         87, 3910, -82, 9.2, "Connected via LoRa Gateway")
+        f"VALUES ({placeholders(11)}) {conflict_node}",
+        (node_id, "Main Hive", "Normal", 35.0, 0.10,
+         87, 3910, -82, 9.2, now_ts, "Connected via LoRa Gateway (Demo)")
+    )
+
+    # Clean previous demo records for this node only
+    cur.execute(f"DELETE FROM telemetry_hourly WHERE node_id = {p} AND source = 'demo'", [node_id])
+    cur.execute(f"DELETE FROM alerts WHERE node_id = {p} AND source = 'demo'", [node_id])
+
+    session_id = f"dsess_init_{node_id.lower().replace('-', '_')}"
+    insert_sess = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+    sess_conflict = "ON CONFLICT (session_id) DO NOTHING" if USE_POSTGRES else ""
+    cur.execute(
+        f"{insert_sess} INTO demo_sessions "
+        f"(session_id, node_id, started_at, scenario_mode, scenario_start_at, "
+        f"duration_seconds, target_temp, speed_multiplier, start_temp, "
+        f"last_sample_at, last_persisted_hourly_at, time_scale, status, phase, alerts_fired, mode) "
+        f"VALUES ({placeholders(16)}) {sess_conflict}",
+        (session_id, node_id, now_ts, "normal", now_ts, 7200.0, 42.0, 1.0, 35.0,
+         now_ts, now_ts, 1.0, "active", "normal", "[]", "demo")
     )
 
     readings = []
-    for ago in range(MAX_HOURS - 1, -1, -1):
+    # Exactly 24 hourly records from T-23 to T (covering previous 24 hours)
+    for i in range(24):
+        ago = 23 - i
         dt = now - timedelta(hours=ago)
-        h, d = dt.hour, dt.day
-        ambient = round(24.0 + 7.0 * math.sin(2 * math.pi * (h - 8) / 24), 1)
-        brood   = round(34.6 + 0.15 * math.sin(2 * math.pi * h / 24), 1)
-        humid   = round(68.0 - 5.0 * math.sin(2 * math.pi * (h - 8) / 24), 1)
-        press   = round(1012.8 + 1.5 * math.sin(2 * math.pi * (d % 7) / 7), 1)
-        gas     = round(42.1 + 2.0 * math.cos(2 * math.pi * h / 24), 1)
-        score   = round(0.10 + 0.05 * math.sin(h), 2)
-        status  = "Normal"
+        h = dt.hour
+        d = dt.day
 
-        if ago == 4:    brood, score, status = 31.7, 0.94, "Critical"
-        elif ago == 5:  brood, score, status = 32.2, 0.82, "Critical"
-        elif ago == 26: brood, score, status = 33.8, 0.68, "Warning"
-        elif ago == 72: brood, score, status = 33.9, 0.64, "Warning"
+        # Deterministic diurnal variation within strict bounds:
+        # Brood temp: 34.4–35.6 °C (mean 35.0, amp 0.4)
+        brood = round(35.0 + 0.38 * math.sin(2 * math.pi * (h - 6) / 24) + 0.12 * math.cos(h * 0.7), 1)
+        brood = max(34.4, min(35.6, brood))
+
+        # Humidity: 62–70% (mean 66, amp 3.5)
+        humid = round(66.0 - 3.2 * math.sin(2 * math.pi * (h - 6) / 24) + 0.8 * math.cos(h * 1.1), 1)
+        humid = max(62.0, min(70.0, humid))
+
+        # Ambient temp: 25–31 °C (mild diurnal peak in mid-afternoon)
+        ambient = round(28.0 + 2.8 * math.sin(2 * math.pi * (h - 8) / 24), 1)
+        ambient = max(25.0, min(31.0, ambient))
+
+        # Pressure: 1009–1016 hPa
+        press = round(1012.5 + 2.2 * math.sin(2 * math.pi * (h + d) / 24), 1)
+        press = max(1009.0, min(1016.0, press))
+
+        # Gas resistance: stable realistic range ~42.0 kOhm
+        gas = round(42.0 + 1.5 * math.sin(2 * math.pi * h / 24), 1)
+
+        # AI score: 0.05–0.20
+        score = round(0.10 + 0.04 * math.sin(h * 1.5) + 0.02 * math.cos(h), 2)
+        score = max(0.05, min(0.20, score))
 
         ts = dt if USE_POSTGRES else dt.strftime("%Y-%m-%d %H:00:00")
         readings.append((
-            "BEHIVE-001", ts, dt.strftime("%b %d, %H:00"),
-            brood, humid, ambient, score, press, gas, status
+            session_id, node_id, ts, dt.strftime("%b %d, %H:00"),
+            brood, humid, ambient, score, press, gas, "Normal", "demo"
         ))
 
     if USE_POSTGRES:
         psycopg2.extras.execute_batch(
             cur,
             f"INSERT INTO telemetry_hourly "
-            f"(node_id,timestamp_utc,display_time,brood_temp,humidity,"
-            f"ambient_temp,ai_score,pressure,gas_resistance,status) "
-            f"VALUES ({placeholders(10)})",
-            readings,
-            page_size=200
+            f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+            f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+            f"VALUES ({placeholders(12)})",
+            readings, page_size=200
         )
     else:
         cur.executemany(
             f"INSERT INTO telemetry_hourly "
-            f"(node_id,timestamp_utc,display_time,brood_temp,humidity,"
-            f"ambient_temp,ai_score,pressure,gas_resistance,status) "
-            f"VALUES ({placeholders(10)})",
+            f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+            f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+            f"VALUES ({placeholders(12)})",
             readings
         )
 
-    insert_user = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-    user_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
-    cur.execute(
-        f"{insert_user} INTO demo_users "
-        f"(email,password_hash,display_name,role,is_active) "
-        f"VALUES ({placeholders(5)}) {user_conflict}",
-        (DEMO_LOGIN_EMAIL, demo_password_hash(), "BeHive Demo Beekeeper", "operator", 1),
-    )
+def enforce_node_retention(node_id: str, max_records: int = 720):
+    """
+    Retains a rolling maximum of 30 days / 720 hourly records per node
+    and deletes only expired records for the relevant node.
+    """
+    p = single_p()
+    with get_db() as (conn, cur):
+        if USE_POSTGRES:
+            cur.execute(
+                f"DELETE FROM telemetry_hourly WHERE id IN ("
+                f"  SELECT id FROM telemetry_hourly WHERE node_id = {p} "
+                f"  ORDER BY timestamp_utc DESC OFFSET {max_records}"
+                f")",
+                [node_id]
+            )
+        else:
+            cur.execute(
+                f"DELETE FROM telemetry_hourly WHERE node_id = {p} AND id NOT IN ("
+                f"  SELECT id FROM telemetry_hourly WHERE node_id = {p} "
+                f"  ORDER BY timestamp_utc DESC LIMIT {max_records}"
+                f")",
+                [node_id, node_id]
+            )
+        conn.commit()
 
-    insert_profile = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
-    profile_conflict = "ON CONFLICT (email) DO NOTHING" if USE_POSTGRES else ""
-    cur.execute(
-        f"{insert_profile} INTO user_profiles "
-        f"(user_id, name, email, phone, place, profile_image_url, created_at, updated_at) "
-        f"VALUES ({placeholders(8)}) {profile_conflict}",
-        ("usr_demo_beekeeper", "BeHive Demo Beekeeper", DEMO_LOGIN_EMAIL, "+1 (555) 019-2834", "San Francisco, CA", "",
-         now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S"),
-         now if USE_POSTGRES else now.strftime("%Y-%m-%d %H:%M:%S"))
-    )
-
-    insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
-    conflict_alert = "ON CONFLICT (id) DO NOTHING" if USE_POSTGRES else ""
-    cur.executemany(
-        f"{insert_alert} INTO alerts "
-        f"(id,node_id,severity,title,detail,timestamp_utc,is_acknowledged,operator_note) "
-        f"VALUES ({placeholders(8)}) {conflict_alert}",
-        [
-            ("evt-1", "BEHIVE-001", "Critical", "Rapid Temperature Drop",
-             "31.7C  AI:0.94  Inspect hive immediately",
-             now - timedelta(hours=4) if USE_POSTGRES else (now - timedelta(hours=4)).strftime("%Y-%m-%d %H:%M:%S"),
-             0, ""),
-            ("evt-2", "BEHIVE-001", "Warning", "Unusual Thermal Variation",
-             "33.8C  AI:0.68  Transient draft detected",
-             now - timedelta(hours=26) if USE_POSTGRES else (now - timedelta(hours=26)).strftime("%Y-%m-%d %H:%M:%S"),
-             0, ""),
-            ("evt-3", "BEHIVE-001", "Normal", "Hive Returned to Normal",
-             "34.6C  AI:0.12  Homeostasis recovered",
-             now - timedelta(days=3) if USE_POSTGRES else (now - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"),
-             1, "Verified cluster active"),
-        ]
-    )

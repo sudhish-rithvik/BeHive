@@ -1,9 +1,17 @@
 package com.behive.app
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,6 +43,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -60,9 +71,46 @@ private val AppleRed = Color(0xFFFF3B30)        // Critical / Alert
 private val AppleBlue = Color(0xFF007AFF)       // System Interactive / Connectivity
 private val AppleGray = Color(0xFF8E8E93)       // Offline / Inactive
 
+private const val DEMO_NOTIF_CHANNEL_ID = "behive_demo_alerts"
+
+private fun createNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val name = "BeHive Demo Alerts"
+        val desc = "Hive temperature critical and emergency notifications"
+        val channel = NotificationChannel(DEMO_NOTIF_CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply {
+            description = desc
+            enableVibration(true)
+            enableLights(true)
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager?.createNotificationChannel(channel)
+    }
+}
+
+private fun triggerLocalNotification(context: Context, id: Int, title: String, message: String) {
+    try {
+        val builder = NotificationCompat.Builder(context, DEMO_NOTIF_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+
+        val manager = NotificationManagerCompat.from(context)
+        if (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            manager.notify(id, builder.build())
+        }
+    } catch (_: Exception) {}
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createNotificationChannel(this)
         CloudConfig.init(this)
         setContent {
             BeHiveApp()
@@ -79,11 +127,24 @@ fun BeHiveApp() {
     val context = LocalContext.current
     val dbHelper = remember { BeHiveDatabaseHelper(context) }
     val sharedPrefs = remember { context.getSharedPreferences("behive_prefs", android.content.Context.MODE_PRIVATE) }
+    val appScope = rememberCoroutineScope()
 
     var isLoggedIn by rememberSaveable { mutableStateOf(sharedPrefs.getBoolean("is_logged_in", false)) }
     var currentScreen by rememberSaveable { mutableStateOf(if (isLoggedIn) Screen.HOME else Screen.LOGIN) }
     var hasAddedNode by rememberSaveable { mutableStateOf(dbHelper.isNodePaired("BEHIVE-001")) }
     var hiveName by rememberSaveable { mutableStateOf(dbHelper.getHiveName("BEHIVE-001")) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -120,9 +181,16 @@ fun BeHiveApp() {
                 Screen.DISCOVER -> DiscoverScreen(
                     onBack = { currentScreen = Screen.HOME },
                     onNodeAdded = {
-                        dbHelper.setNodePaired("BEHIVE-001", true)
+                        dbHelper.resetNodeBaseline("BEHIVE-001")
                         hasAddedNode = true
                         currentScreen = Screen.HOME
+                        if (CloudConfig.isConfigured) {
+                            appScope.launch {
+                                try {
+                                    BeHiveCloudClient.startDemoSession("BEHIVE-001", 1.0f)
+                                } catch (_: Exception) {}
+                            }
+                        }
                     }
                 )
                 Screen.DETAIL -> HiveDetailScreen(
@@ -133,9 +201,16 @@ fun BeHiveApp() {
                         hiveName = newName
                     },
                     onDelete = {
-                        dbHelper.setNodePaired("BEHIVE-001", false)
+                        dbHelper.deleteNodeData("BEHIVE-001")
                         hasAddedNode = false
                         currentScreen = Screen.HOME
+                        if (CloudConfig.isConfigured) {
+                            appScope.launch {
+                                try {
+                                    BeHiveCloudClient.deleteDemoSession("BEHIVE-001")
+                                } catch (_: Exception) {}
+                            }
+                        }
                     },
                     onBack = { currentScreen = Screen.HOME },
                     onOpenHistory = { currentScreen = Screen.DATA_HISTORY }
@@ -630,6 +705,18 @@ private fun HiveDetailScreen(
     var selectedEventFilter by remember { mutableStateOf("All") }
     var systemInfoExpanded by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+
+    // Live simulation states (refreshed every 3-5s)
+    var liveBroodTemp by remember { mutableDoubleStateOf(35.0) }
+    var liveHumidity by remember { mutableDoubleStateOf(66.0) }
+    var liveAiScore by remember { mutableFloatStateOf(0.10f) }
+    var liveStatus by remember { mutableStateOf("Normal") }
+    var liveScenarioMode by remember { mutableStateOf("normal") }
+    var liveSpeedMultiplier by remember { mutableDoubleStateOf(1.0) }
+    var liveDisplayTime by remember { mutableStateOf("") }
+    val firedAlertKeys = remember { mutableStateListOf<String>() }
+
     // Dynamic readings for the selected time range
     var chartReadings by remember { mutableStateOf<List<HistoricalReading>>(emptyList()) }
 
@@ -644,31 +731,87 @@ private fun HiveDetailScreen(
     val envTabs = listOf("Temperature", "Humidity", "Environment")
     val eventFilters = listOf("All", "Normal", "Warning", "Critical")
 
-    // Fetch alerts
-    LaunchedEffect(selectedEventFilter, alertRefreshTrigger) {
-        alertEvents = try {
-            if (CloudConfig.isConfigured) {
-                BeHiveCloudClient.fetchAlerts("BEHIVE-001", selectedEventFilter)
-            } else {
-                dbHelper.getAlertEvents(selectedEventFilter)
-            }
-        } catch (_: Exception) {
-            dbHelper.getAlertEvents(selectedEventFilter)
+    // Periodic live status polling (every 3-5 seconds for demo responsiveness)
+    LaunchedEffect(Unit) {
+        while (true) {
+            try {
+                if (CloudConfig.isConfigured) {
+                    val statusObj = BeHiveCloudClient.getDemoStatus("BEHIVE-001")
+                    val curState = statusObj.optJSONObject("current_state")
+                    if (curState != null) {
+                        val temp = curState.optDouble("brood_temp", liveBroodTemp)
+                        val hum = curState.optDouble("humidity", liveHumidity)
+                        val ai = curState.optDouble("ai_score", liveAiScore.toDouble()).toFloat()
+                        val st = curState.optString("status", liveStatus)
+                        val mode = curState.optString("scenario_mode", liveScenarioMode)
+                        val speed = curState.optDouble("speed_multiplier", liveSpeedMultiplier)
+                        val dTime = curState.optString("display_time", liveDisplayTime)
+
+                        liveBroodTemp = temp
+                        liveHumidity = hum
+                        liveAiScore = ai
+                        liveStatus = st
+                        liveScenarioMode = mode
+                        liveSpeedMultiplier = speed
+                        liveDisplayTime = dTime
+
+                        // Notifications logic
+                        if (temp >= 38.0 || st == "Critical" || st == "Emergency") {
+                            if (!firedAlertKeys.contains("critical_alert")) {
+                                firedAlertKeys.add("critical_alert")
+                                triggerLocalNotification(
+                                    context,
+                                    101,
+                                    "Critical Hive Temperature",
+                                    "Hive temperature is approaching emergency range. Inspect ventilation immediately."
+                                )
+                            }
+                        }
+                        if (temp > 40.0 || st == "Emergency") {
+                            if (!firedAlertKeys.contains("emergency_alert")) {
+                                firedAlertKeys.add("emergency_alert")
+                                triggerLocalNotification(
+                                    context,
+                                    102,
+                                    "Emergency: Hive Overheating",
+                                    "Brood temperature has exceeded 40°C. Immediate inspection required."
+                                )
+                            }
+                        }
+                        if (temp < 36.5 && st == "Normal") {
+                            firedAlertKeys.clear()
+                        }
+                    }
+                    val compactRange = compactTimeRange(selectedTimeRange)
+                    val updatedTele = BeHiveCloudClient.fetchTelemetry(timeRange = compactRange)
+                    if (updatedTele.isNotEmpty()) {
+                        chartReadings = updatedTele
+                    }
+                    alertEvents = BeHiveCloudClient.fetchAlerts("BEHIVE-001", selectedEventFilter)
+                } else {
+                    val compactRange = compactTimeRange(selectedTimeRange)
+                    chartReadings = dbHelper.getAllReadings(timeRange = compactRange.uppercase())
+                    alertEvents = dbHelper.getAlertEvents(selectedEventFilter)
+                    if (chartReadings.isNotEmpty()) {
+                        val first = chartReadings.first()
+                        liveBroodTemp = first.broodTemp.toDoubleOrNull() ?: liveBroodTemp
+                        liveHumidity = first.humidity.toDoubleOrNull() ?: liveHumidity
+                        liveAiScore = first.aiScore
+                        liveStatus = first.status
+                    }
+                }
+            } catch (_: Exception) {}
+            delay(3000)
         }
     }
 
-    // Fetch telemetry readings whenever the selected time range tab changes
-    LaunchedEffect(selectedTimeRange) {
-        val compactRange = compactTimeRange(selectedTimeRange)
-        chartReadings = try {
-            if (CloudConfig.isConfigured) {
-                BeHiveCloudClient.fetchTelemetry(timeRange = compactRange)
-            } else {
-                dbHelper.getAllReadings(timeRange = compactRange.uppercase())
-            }
-        } catch (_: Exception) {
-            dbHelper.getAllReadings(timeRange = compactRange.uppercase())
-        }
+    // Dynamic accent color based on live status
+    val statusAccent = when {
+        liveStatus == "Emergency" || liveBroodTemp > 40.0 -> Color(0xFFD70015)
+        liveStatus == "Critical" || liveBroodTemp >= 38.0 || liveBroodTemp < 30.0 -> AppleRed
+        liveStatus == "Warning" || (liveBroodTemp in 36.1..37.9) || (liveBroodTemp in 30.0..31.9) -> AppleAmber
+        liveStatus == "Monitor" || (liveBroodTemp in 32.0..33.9) -> Color(0xFFFFCC00)
+        else -> AppleGreen
     }
 
     LazyColumn(
@@ -681,6 +824,111 @@ private fun HiveDetailScreen(
             Spacer(Modifier.height(12.dp))
             AppleNavBar(title = "Hive Telemetry", onBack = onBack)
             Spacer(Modifier.height(18.dp))
+        }
+
+        // ==================================================================
+        // SIMULATION SPEED BANNER (Shown when speed != 1x)
+        // ==================================================================
+        if (liveSpeedMultiplier != 1.0) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = AppleBlue.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.dp, AppleBlue.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(AppleBlue)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            val speedStr = if (liveSpeedMultiplier % 1.0 == 0.0) "${liveSpeedMultiplier.toInt()}" else "$liveSpeedMultiplier"
+                            Text(
+                                text = "DEMO SIMULATION · ${speedStr}× SPEED",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppleBlue
+                            )
+                        }
+                        Text(
+                            text = "MODE: ${liveScenarioMode.uppercase()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppleBlue
+                        )
+                    }
+                }
+            }
+        }
+
+        // ==================================================================
+        // IN-APP WARNING / CRITICAL / EMERGENCY CARD (> 37°C)
+        // ==================================================================
+        if (liveBroodTemp > 37.0) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (liveBroodTemp > 40.0) Color(0xFFFF3B30).copy(alpha = 0.15f)
+                        else if (liveBroodTemp >= 38.0) AppleRed.copy(alpha = 0.12f)
+                        else AppleAmber.copy(alpha = 0.12f)
+                    ),
+                    border = BorderStroke(
+                        1.5.dp,
+                        if (liveBroodTemp > 40.0) Color(0xFFD70015)
+                        else if (liveBroodTemp >= 38.0) AppleRed
+                        else AppleAmber
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (liveBroodTemp > 40.0) Color(0xFFD70015)
+                                    else if (liveBroodTemp >= 38.0) AppleRed
+                                    else AppleAmber
+                                )
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = if (liveBroodTemp > 40.0) "EMERGENCY: HIVE OVERHEATING"
+                                       else if (liveBroodTemp >= 38.0) "CRITICAL HIVE TEMPERATURE"
+                                       else "Temperature rising — monitor hive ventilation.",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (liveBroodTemp >= 38.0) AppleRed else AppleAmber
+                            )
+                            Text(
+                                text = "Brood: ${liveBroodTemp}°C • Status: $liveStatus • AI Score: $liveAiScore",
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(top = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // ==================================================================
@@ -744,7 +992,7 @@ private fun HiveDetailScreen(
                             )
                         }
 
-                        AppleStatusBadge("Normal", AppleGreen)
+                        AppleStatusBadge(liveStatus, statusAccent)
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -756,7 +1004,7 @@ private fun HiveDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Last Updated: 2 min ago (14:30 UTC)",
+                            text = if (liveDisplayTime.isNotBlank()) "Last Updated: $liveDisplayTime" else "Last Updated: Just now",
                             fontSize = 12.sp,
                             color = TextSecondary
                         )
@@ -784,16 +1032,16 @@ private fun HiveDetailScreen(
             ) {
                 MetricCard(
                     title = "Brood Temp",
-                    value = "34.7°C",
-                    sub = "Target 34.0–35.0°C",
-                    accent = AppleGreen,
+                    value = "${liveBroodTemp}°C",
+                    sub = if (liveBroodTemp in 34.0..36.0) "Optimal (34–36°C)" else "Status: $liveStatus",
+                    accent = statusAccent,
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
                     title = "AI Status",
-                    value = "Normal",
-                    sub = "Score: 0.12 / 1.0",
-                    accent = AppleGreen,
+                    value = liveStatus,
+                    sub = "Score: $liveAiScore / 1.0",
+                    accent = statusAccent,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -805,16 +1053,16 @@ private fun HiveDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 MetricCard(
-                    title = "Battery Level",
-                    value = "87%",
-                    sub = "3.91 V • Normal",
-                    accent = TextPrimary,
+                    title = "Humidity",
+                    value = "${liveHumidity.toInt()}%",
+                    sub = "Target 62–70%",
+                    accent = AppleBlue,
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
-                    title = "Signal",
-                    value = "-82 dBm",
-                    sub = "SNR +9.2 dB • LoRa",
+                    title = "Signal & Battery",
+                    value = "87%",
+                    sub = "-82 dBm • LoRa",
                     accent = TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
@@ -1021,7 +1269,7 @@ private fun HiveDetailScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    AppleAiScoreCanvas()
+                    AppleAiScoreCanvas(readings = chartReadings)
 
                     Spacer(Modifier.height(12.dp))
 
@@ -1085,7 +1333,7 @@ private fun HiveDetailScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    AppleEnvCanvas(mode = selectedEnvTab)
+                    AppleEnvCanvas(mode = selectedEnvTab, readings = chartReadings)
 
                     Spacer(Modifier.height(12.dp))
 
@@ -2075,37 +2323,29 @@ private fun AppleTempCanvas(readings: List<HistoricalReading>) {
         val w = size.width
         val h = size.height
 
-        // Shaded optimal brood homeostasis band (34°C - 35°C => y between 0.35 and 0.65)
-        val bandTop = h * 0.28f
-        val bandBottom = h * 0.68f
-        drawRect(
-            color = AppleGreen.copy(alpha = 0.08f),
-            topLeft = Offset(0f, bandTop),
-            size = androidx.compose.ui.geometry.Size(w, bandBottom - bandTop)
-        )
-
-        // Baseline grid line
-        drawLine(
-            color = BorderHairline,
-            start = Offset(0f, bandTop),
-            end = Offset(w, bandTop),
-            strokeWidth = 1f
-        )
-        drawLine(
-            color = BorderHairline,
-            start = Offset(0f, bandBottom),
-            end = Offset(w, bandBottom),
-            strokeWidth = 1f
-        )
-
         // Parse readings in chronological order (oldest -> newest)
         val chronList = readings.reversed()
         val temps = chronList.mapNotNull { it.broodTemp.toDoubleOrNull() }
-        val effectiveTemps = if (temps.isNotEmpty()) temps else listOf(34.2, 34.5, 34.8, 34.6, 34.7, 34.9, 33.8, 34.6, 34.8, 34.7)
+        val effectiveTemps = if (temps.isNotEmpty()) temps else listOf(34.8, 35.0, 35.2, 35.1, 35.0, 34.9, 35.1, 35.0)
 
-        // Normalize between min 31.0°C and max 37.0°C
-        val minT = 31.0
-        val maxT = 37.0
+        val minT = (effectiveTemps.minOrNull() ?: 34.0).coerceAtMost(30.0)
+        val maxT = (effectiveTemps.maxOrNull() ?: 36.0).coerceAtLeast(42.5)
+
+        // Shaded optimal brood homeostasis band (34°C - 36°C)
+        val bandTopVal = ((36.0 - minT) / (maxT - minT)).toFloat().coerceIn(0.05f, 0.95f)
+        val bandBottomVal = ((34.0 - minT) / (maxT - minT)).toFloat().coerceIn(0.05f, 0.95f)
+        val bandTop = h * (1f - bandTopVal)
+        val bandBottom = h * (1f - bandBottomVal)
+
+        drawRect(
+            color = AppleGreen.copy(alpha = 0.08f),
+            topLeft = Offset(0f, bandTop),
+            size = androidx.compose.ui.geometry.Size(w, (bandBottom - bandTop).coerceAtLeast(4f))
+        )
+
+        drawLine(color = BorderHairline, start = Offset(0f, bandTop), end = Offset(w, bandTop), strokeWidth = 1f)
+        drawLine(color = BorderHairline, start = Offset(0f, bandBottom), end = Offset(w, bandBottom), strokeWidth = 1f)
+
         val points = effectiveTemps.map { t ->
             ((t - minT) / (maxT - minT)).toFloat().coerceIn(0.05f, 0.95f)
         }
@@ -2129,45 +2369,52 @@ private fun AppleTempCanvas(readings: List<HistoricalReading>) {
         fillPath.lineTo(w, h)
         fillPath.close()
 
-        // Subtle gradient under curve
+        val latestTemp = effectiveTemps.lastOrNull() ?: 35.0
+        val lineStrokeColor = when {
+            latestTemp > 40.0 -> Color(0xFFD70015)
+            latestTemp >= 38.0 -> AppleRed
+            latestTemp > 36.0 -> AppleAmber
+            else -> AppleGreen
+        }
+
         drawPath(
             fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(AppleGreen.copy(alpha = 0.15f), Color.Transparent),
+                colors = listOf(lineStrokeColor.copy(alpha = 0.15f), Color.Transparent),
                 startY = 0f,
                 endY = h
             )
         )
 
-        // Line
         drawPath(
             path,
-            color = AppleGreen,
+            color = lineStrokeColor,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // Event points
         points.forEachIndexed { index, normVal ->
             val x = if (points.size > 1) w * (index.toFloat() / (points.size - 1)) else w / 2f
             val y = h * (1f - normVal)
 
             val reading = chronList.getOrNull(index)
-            val isWarning = reading?.status == "Warning"
-            val isCritical = reading?.status == "Critical"
+            val isEmerg = reading?.status == "Emergency" || (reading?.broodTemp?.toDoubleOrNull() ?: 0.0) > 40.0
+            val isCritical = reading?.status == "Critical" || (reading?.broodTemp?.toDoubleOrNull() ?: 0.0) >= 38.0
+            val isWarning = reading?.status == "Warning" || (reading?.broodTemp?.toDoubleOrNull() ?: 0.0) > 36.0
 
             val ptColor = when {
+                isEmerg -> Color(0xFFD70015)
                 isCritical -> AppleRed
                 isWarning -> AppleAmber
                 else -> CardBg
             }
             val borderColor = when {
+                isEmerg -> Color(0xFFD70015)
                 isCritical -> AppleRed
                 isWarning -> AppleAmber
                 else -> AppleGreen
             }
 
-            // Draw dot if list is small or if it's an anomaly/first/last point
-            if (points.size <= 24 || isCritical || isWarning || index == 0 || index == points.lastIndex) {
+            if (points.size <= 24 || isEmerg || isCritical || isWarning || index == 0 || index == points.lastIndex) {
                 drawCircle(borderColor, radius = 5.dp.toPx(), center = Offset(x, y))
                 drawCircle(ptColor, radius = 3.dp.toPx(), center = Offset(x, y))
             }
@@ -2176,7 +2423,7 @@ private fun AppleTempCanvas(readings: List<HistoricalReading>) {
 }
 
 @Composable
-private fun AppleAiScoreCanvas() {
+private fun AppleAiScoreCanvas(readings: List<HistoricalReading>) {
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -2185,35 +2432,48 @@ private fun AppleAiScoreCanvas() {
         val w = size.width
         val h = size.height
 
-        // Threshold reference lines: 0.70 Critical, 0.50 Warning
         val critY = h * (1f - 0.70f)
         val warnY = h * (1f - 0.50f)
 
         drawLine(color = AppleRed.copy(alpha = 0.4f), start = Offset(0f, critY), end = Offset(w, critY), strokeWidth = 1.dp.toPx())
         drawLine(color = AppleAmber.copy(alpha = 0.4f), start = Offset(0f, warnY), end = Offset(w, warnY), strokeWidth = 1.dp.toPx())
 
-        val scores = listOf(0.12f, 0.15f, 0.18f, 0.22f, 0.68f, 0.45f, 0.24f, 0.12f)
+        val chronList = readings.reversed()
+        val scores = if (chronList.isNotEmpty()) {
+            chronList.map { it.aiScore.coerceIn(0.0f, 1.0f) }
+        } else {
+            listOf(0.08f, 0.10f, 0.12f, 0.09f, 0.11f, 0.10f, 0.09f, 0.10f)
+        }
         val path = Path()
 
         scores.forEachIndexed { i, score ->
-            val x = w * (i.toFloat() / (scores.size - 1))
+            val x = if (scores.size > 1) w * (i.toFloat() / (scores.size - 1)) else w / 2f
             val y = h * (1f - score)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
 
-        drawPath(path, color = AppleAmber, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+        val latestScore = scores.lastOrNull() ?: 0.1f
+        val lineColor = when {
+            latestScore >= 0.70f -> AppleRed
+            latestScore >= 0.50f -> AppleAmber
+            else -> AppleGreen
+        }
+
+        drawPath(path, color = lineColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
 
         scores.forEachIndexed { i, score ->
-            val x = w * (i.toFloat() / (scores.size - 1))
+            val x = if (scores.size > 1) w * (i.toFloat() / (scores.size - 1)) else w / 2f
             val y = h * (1f - score)
             val color = if (score >= 0.70f) AppleRed else if (score >= 0.50f) AppleAmber else AppleGreen
-            drawCircle(color, radius = 3.5.dp.toPx(), center = Offset(x, y))
+            if (scores.size <= 24 || score >= 0.50f || i == 0 || i == scores.lastIndex) {
+                drawCircle(color, radius = 3.5.dp.toPx(), center = Offset(x, y))
+            }
         }
     }
 }
 
 @Composable
-private fun AppleEnvCanvas(mode: String) {
+private fun AppleEnvCanvas(mode: String, readings: List<HistoricalReading>) {
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -2222,16 +2482,32 @@ private fun AppleEnvCanvas(mode: String) {
         val w = size.width
         val h = size.height
 
+        val chronList = readings.reversed()
         val vals = when (mode) {
-            "Humidity" -> listOf(0.68f, 0.69f, 0.67f, 0.72f, 0.70f, 0.68f, 0.69f)
-            "Environment" -> listOf(0.50f, 0.52f, 0.51f, 0.51f, 0.53f, 0.52f, 0.52f)
-            else -> listOf(0.48f, 0.50f, 0.49f, 0.51f, 0.50f, 0.49f, 0.50f)
+            "Humidity" -> {
+                if (chronList.isNotEmpty()) {
+                    chronList.map { (it.humidity.toFloatOrNull() ?: 65f) / 100f }
+                } else {
+                    listOf(0.66f, 0.68f, 0.67f, 0.65f, 0.66f, 0.65f, 0.67f)
+                }
+            }
+            "Environment" -> {
+                listOf(0.50f, 0.52f, 0.51f, 0.51f, 0.53f, 0.52f, 0.52f)
+            }
+            else -> {
+                if (chronList.isNotEmpty()) {
+                    val temps = chronList.mapNotNull { it.broodTemp.toDoubleOrNull() }
+                    temps.map { ((it - 30.0) / 15.0).toFloat().coerceIn(0.1f, 0.9f) }
+                } else {
+                    listOf(0.48f, 0.50f, 0.49f, 0.51f, 0.50f, 0.49f, 0.50f)
+                }
+            }
         }
 
         val path = Path()
         vals.forEachIndexed { i, v ->
-            val x = w * (i.toFloat() / (vals.size - 1))
-            val y = h * (1f - v)
+            val x = if (vals.size > 1) w * (i.toFloat() / (vals.size - 1)) else w / 2f
+            val y = h * (1f - v.coerceIn(0.05f, 0.95f))
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
 
