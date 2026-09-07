@@ -8,14 +8,29 @@ Mobile Application/
   web/         interactive browser demo
 ```
 
-## Android
+## Android Setup & Configuration
 
-1. Open `Mobile Application/android` in Android Studio (Ladybug or newer).
-2. Sync Gradle and run the `app` configuration on an emulator or device.
-3. On Sign In, paste the HTTPS Cloud API URL (your deployed `Backend/` service, no trailing slash) and its `BEHIVE_API_KEY` value. The API key is encrypted on the device.
+The Android application loads its backend connection properties at build time via `BuildConfig`, read directly from `local.properties`.
 
-The release application accepts HTTPS only. For a local backend, use a secure HTTPS tunnel rather than exposing cleartext HTTP.
-If the API is unavailable, the app falls back to its local SQLite demo data.
+### 1. Configure `local.properties`
+In `mobile/android/`, copy `local.properties.example` to `local.properties` (or create `local.properties`):
+
+```properties
+BEHIVE_API_URL=https://your-backend.onrender.com/
+BEHIVE_DEMO_API_KEY=your_demo_api_key
+```
+
+> **Security Note:** `local.properties` is included in `.gitignore` and must **never** be committed to version control.
+
+### 2. Build & Run
+1. Open `mobile/android` in Android Studio (Ladybug or newer).
+2. Sync Gradle. The build system injects `BuildConfig.BEHIVE_API_URL` and `BuildConfig.BEHIVE_DEMO_API_KEY`.
+3. Run the `app` configuration on an emulator or connected Android device.
+
+### 3. Connection & Offline Fallback
+- `CloudConfig.isConfigured` verifies that `BEHIVE_API_URL` starts with `https://` and that `BEHIVE_DEMO_API_KEY` is non-empty.
+- When configured, cloud polling, live simulation triggers, node pairing, and telemetry streaming connect automatically over HTTPS.
+- If the cloud API is unconfigured or unreachable, the application seamlessly falls back to its local SQLite database archive.
 
 ## Web
 

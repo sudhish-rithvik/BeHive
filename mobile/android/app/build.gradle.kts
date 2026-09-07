@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties").takeIf { it.exists() }
+    ?: project.file("local.properties").takeIf { it.exists() }
+if (localPropertiesFile != null && localPropertiesFile.exists()) {
+    localPropertiesFile.inputStream().use { localProperties.load(it) }
+}
+
+val behiveApiUrl: String = localProperties.getProperty("BEHIVE_API_URL")
+    ?: System.getenv("BEHIVE_API_URL")
+    ?: ""
+val behiveDemoApiKey: String = localProperties.getProperty("BEHIVE_DEMO_API_KEY")
+    ?: System.getenv("BEHIVE_DEMO_API_KEY")
+    ?: ""
 
 android { 
     namespace = "com.behive.app"
@@ -13,6 +29,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0" 
+
+        buildConfigField("String", "BEHIVE_API_URL", "\"${behiveApiUrl.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "BEHIVE_DEMO_API_KEY", "\"${behiveDemoApiKey.replace("\"", "\\\"")}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

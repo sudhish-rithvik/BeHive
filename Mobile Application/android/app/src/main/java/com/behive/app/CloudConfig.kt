@@ -8,18 +8,13 @@ import androidx.security.crypto.MasterKey
 /**
  * Cloud API connection.
  *
- * You can either:
- *  1. Paste the FastAPI URL into [BASE_URL] below and rebuild, or
- *  2. Paste it and its API key on the Sign In screen (saved on the device).
- *
- * Example: "https://behive-cloud-api.onrender.com"
+ * Configured at build time via BuildConfig values loaded from local.properties:
+ *   BEHIVE_API_URL=https://...
+ *   BEHIVE_DEMO_API_KEY=...
  *
  * Do not paste Supabase anon / service_role keys here.
  */
 object CloudConfig {
-    const val BASE_URL = "http://192.168.1.8:8000"
-    private const val HARDCODED_API_KEY = "Os8F4Z82NGRKJEuoWI4cMUFbfQJH2FXZIg8xp1rXnf8"
-
     // New encrypted store; keeping a different name prevents a crash when an
     // older demo build left an unencrypted SharedPreferences XML behind.
     private const val PREFS = "behive_secure_cloud"
@@ -118,11 +113,11 @@ object CloudConfig {
     }
 
     val effectiveUrl: String
-        get() = BASE_URL.trim().trimEnd('/')
-
-    val isConfigured: Boolean
-        get() = true
+        get() = BuildConfig.BEHIVE_API_URL.trim().trimEnd('/')
 
     val apiKey: String
-        get() = HARDCODED_API_KEY
+        get() = BuildConfig.BEHIVE_DEMO_API_KEY.trim()
+
+    val isConfigured: Boolean
+        get() = effectiveUrl.startsWith("https://", ignoreCase = true) && apiKey.isNotEmpty()
 }

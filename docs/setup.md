@@ -44,9 +44,9 @@ This guide walks through setting up each isolated component of the BeHive monore
    adb shell am start -n "com.behive.app/.MainActivity"
    ```
 
-### Option B: Running Wirelessly (Same Wi-Fi Network)
-- Keep your phone connected to the same Wi-Fi network as your laptop.
-- The app automatically connects to your computer's local IP (`http://192.168.1.8:8000`).
+### Option B: Cloud Deployment (Render / Hosted)
+- Configure `BEHIVE_API_URL=https://your-backend.onrender.com/` and `BEHIVE_DEMO_API_KEY=...` in `local.properties`.
+- The app connects over HTTPS to your cloud backend.
 
 ---
 

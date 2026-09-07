@@ -1,0 +1,6 @@
+## BeHive Android Build Configuration Template
+## Copy this file to 'local.properties' and fill in your deployed backend URL and API key.
+## DO NOT commit local.properties to git.
+
+BEHIVE_API_URL=https://your-backend-service.onrender.com/
+BEHIVE_DEMO_API_KEY=your_api_key_here
