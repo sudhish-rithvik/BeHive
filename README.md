@@ -1,4 +1,4 @@
-# BeHive Monorepo Platform
+# BeHive Monorepo Platfor
 
 BeHive is an end-to-end autonomous honeybee thermal telemetry and AI anomaly detection platform.
 
