@@ -9,8 +9,8 @@ import androidx.security.crypto.MasterKey
  * Cloud API connection.
  *
  * Configured at build time via BuildConfig values loaded from local.properties:
- *   BEHIVE_API_URL=https://...
- *   BEHIVE_DEMO_API_KEY=...
+ *   BEHIVE_API_URL=https://behive.onrender.com
+ *   BEHIVE_DEMO_API_KEY=1oHoKr5MKN61Noh-USQGC8M-Vu9Jy0UySOZSvL4Vi8c
  *
  * Do not paste Supabase anon / service_role keys here.
  */
