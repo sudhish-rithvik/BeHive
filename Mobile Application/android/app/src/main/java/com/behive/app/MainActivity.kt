@@ -146,6 +146,27 @@ fun BeHiveApp() {
         }
     }
 
+    var isTransitionLoading by remember { mutableStateOf(false) }
+    var transitionLoadingTitle by remember { mutableStateOf("Loading…") }
+    var transitionLoadingSubtitle by remember { mutableStateOf("Synchronizing live telemetry") }
+
+    fun navigateToWithLoading(
+        target: Screen,
+        title: String = "Loading…",
+        subtitle: String = "Synchronizing data and telemetry",
+        onBeforeNavigate: (() -> Unit)? = null
+    ) {
+        onBeforeNavigate?.invoke()
+        transitionLoadingTitle = title
+        transitionLoadingSubtitle = subtitle
+        isTransitionLoading = true
+        appScope.launch {
+            delay(1500)
+            currentScreen = target
+            isTransitionLoading = false
+        }
+    }
+
     MaterialTheme(
         colorScheme = lightColorScheme(
             primary = TextPrimary,
@@ -157,76 +178,154 @@ fun BeHiveApp() {
             onSurface = TextPrimary
         )
     ) {
-        Surface(
-            color = BgCanvas,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-        ) {
-            when (currentScreen) {
-                Screen.LOGIN -> LoginScreen(
-                    onLoginSuccess = {
-                        sharedPrefs.edit().putBoolean("is_logged_in", true).apply()
-                        isLoggedIn = true
-                        currentScreen = Screen.HOME
-                    }
-                )
-                Screen.HOME -> HomeScreen(
-                    hasNode = hasAddedNode,
-                    hiveName = hiveName,
-                    onAddNodeClick = { currentScreen = Screen.DISCOVER },
-                    onOpenHive = { currentScreen = Screen.DETAIL },
-                    onOpenProfile = { currentScreen = Screen.PROFILE }
-                )
-                Screen.DISCOVER -> DiscoverScreen(
-                    onBack = { currentScreen = Screen.HOME },
-                    onNodeAdded = {
-                        dbHelper.resetNodeBaseline("BEHIVE-001")
-                        hasAddedNode = true
-                        currentScreen = Screen.HOME
-                        if (CloudConfig.isConfigured) {
-                            appScope.launch {
-                                try {
-                                    BeHiveCloudClient.startDemoSession("BEHIVE-001", 1.0f)
-                                } catch (_: Exception) {}
-                            }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                color = BgCanvas,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                when (currentScreen) {
+                    Screen.LOGIN -> LoginScreen(
+                        onLoginSuccess = {
+                            sharedPrefs.edit().putBoolean("is_logged_in", true).apply()
+                            isLoggedIn = true
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Signing In…",
+                                subtitle = "Authenticating secure session"
+                            )
                         }
-                    }
-                )
-                Screen.DETAIL -> HiveDetailScreen(
-                    hiveName = hiveName,
-                    dbHelper = dbHelper,
-                    onRename = { newName ->
-                        dbHelper.updateHiveName("BEHIVE-001", newName)
-                        hiveName = newName
-                    },
-                    onDelete = {
-                        dbHelper.deleteNodeData("BEHIVE-001")
-                        hasAddedNode = false
-                        currentScreen = Screen.HOME
-                        if (CloudConfig.isConfigured) {
-                            appScope.launch {
-                                try {
-                                    BeHiveCloudClient.deleteDemoSession("BEHIVE-001")
-                                } catch (_: Exception) {}
-                            }
+                    )
+                    Screen.HOME -> HomeScreen(
+                        hasNode = hasAddedNode,
+                        hiveName = hiveName,
+                        onAddNodeClick = {
+                            navigateToWithLoading(
+                                Screen.DISCOVER,
+                                title = "Connecting to Node List…",
+                                subtitle = "Scanning 868 MHz LoRa radio channels"
+                            )
+                        },
+                        onOpenHive = {
+                            navigateToWithLoading(
+                                Screen.DETAIL,
+                                title = "Entering Hive Node…",
+                                subtitle = "Streaming live brood telemetry"
+                            )
+                        },
+                        onOpenProfile = {
+                            navigateToWithLoading(
+                                Screen.PROFILE,
+                                title = "Opening Profile…",
+                                subtitle = "Fetching account and gateway settings"
+                            )
                         }
-                    },
-                    onBack = { currentScreen = Screen.HOME },
-                    onOpenHistory = { currentScreen = Screen.DATA_HISTORY }
-                )
-                Screen.DATA_HISTORY -> DataHistoryScreen(
-                    hiveName = hiveName,
-                    dbHelper = dbHelper,
-                    onBack = { currentScreen = Screen.DETAIL }
-                )
-                Screen.PROFILE -> ProfileScreen(
-                    onBack = { currentScreen = Screen.HOME },
-                    onSignOut = {
-                        sharedPrefs.edit().clear().apply()
-                        isLoggedIn = false
-                        currentScreen = Screen.LOGIN
-                    }
+                    )
+                    Screen.DISCOVER -> DiscoverScreen(
+                        onBack = {
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Returning to Main Page…",
+                                subtitle = "Closing discovery session"
+                            )
+                        },
+                        onNodeAdded = {
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Pairing BeHive Node…",
+                                subtitle = "Syncing baseline calibration & telemetry",
+                                onBeforeNavigate = {
+                                    dbHelper.resetNodeBaseline("BEHIVE-001")
+                                    hasAddedNode = true
+                                    if (CloudConfig.isConfigured) {
+                                        appScope.launch {
+                                            try {
+                                                BeHiveCloudClient.startDemoSession("BEHIVE-001", 1.0f)
+                                            } catch (_: Exception) {}
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    )
+                    Screen.DETAIL -> HiveDetailScreen(
+                        hiveName = hiveName,
+                        dbHelper = dbHelper,
+                        onRename = { newName ->
+                            dbHelper.updateHiveName("BEHIVE-001", newName)
+                            hiveName = newName
+                        },
+                        onDelete = {
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Removing Hive Node…",
+                                subtitle = "Clearing local SQLite database records",
+                                onBeforeNavigate = {
+                                    dbHelper.deleteNodeData("BEHIVE-001")
+                                    hasAddedNode = false
+                                    if (CloudConfig.isConfigured) {
+                                        appScope.launch {
+                                            try {
+                                                BeHiveCloudClient.deleteDemoSession("BEHIVE-001")
+                                            } catch (_: Exception) {}
+                                        }
+                                    }
+                                }
+                            )
+                        },
+                        onBack = {
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Returning to Main Page…",
+                                subtitle = "Switching to overview dashboard"
+                            )
+                        },
+                        onOpenHistory = {
+                            navigateToWithLoading(
+                                Screen.DATA_HISTORY,
+                                title = "Loading Telemetry History…",
+                                subtitle = "Querying historical sensor logs & anomalies"
+                            )
+                        }
+                    )
+                    Screen.DATA_HISTORY -> DataHistoryScreen(
+                        hiveName = hiveName,
+                        dbHelper = dbHelper,
+                        onBack = {
+                            navigateToWithLoading(
+                                Screen.DETAIL,
+                                title = "Returning to Hive Monitor…",
+                                subtitle = "Resuming real-time monitoring"
+                            )
+                        }
+                    )
+                    Screen.PROFILE -> ProfileScreen(
+                        onBack = {
+                            navigateToWithLoading(
+                                Screen.HOME,
+                                title = "Returning to Main Page…",
+                                subtitle = "Applying preferences"
+                            )
+                        },
+                        onSignOut = {
+                            sharedPrefs.edit().clear().apply()
+                            isLoggedIn = false
+                            navigateToWithLoading(
+                                Screen.LOGIN,
+                                title = "Signing Out…",
+                                subtitle = "Terminating secure session"
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 1.5 Second Apple-style Transition Loading Screen
+            if (isTransitionLoading) {
+                BeHiveTransitionLoadingView(
+                    title = transitionLoadingTitle,
+                    subtitle = transitionLoadingSubtitle
                 )
             }
         }
@@ -1422,6 +1521,14 @@ private fun HiveDetailScreen(
                 elevation = CardDefaults.cardElevation(0.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
+                    val temps = chartReadings.mapNotNull { it.broodTemp.toDoubleOrNull() }
+                    val minVal = temps.minOrNull() ?: liveBroodTemp
+                    val avgVal = if (temps.isNotEmpty()) temps.average() else liveBroodTemp
+                    val maxVal = temps.maxOrNull() ?: liveBroodTemp
+                    val avgStr = String.format(java.util.Locale.US, "%.1f°C", avgVal)
+                    val critCount = chartReadings.count { it.status == "Critical" || it.status == "Emergency" }
+                    val warnCount = chartReadings.count { it.status == "Warning" }
+
                     val currentTrend = when {
                         liveBroodTemp > 36.0 -> "Heating"
                         liveBroodTemp < 34.0 -> "Cooling"
@@ -2767,4 +2874,72 @@ private fun ProfileDetailRow(label: String, value: String) {
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
     }
 }
+
+/* ==========================================================================
+   ELEGANT TRANSITION LOADING OVERLAY (1.5s Step Transition)
+   ========================================================================== */
+
+@Composable
+private fun BeHiveTransitionLoadingView(
+    title: String,
+    subtitle: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgCanvas)
+            .clickable(enabled = false) {}, // Intercept clicks during loading
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(CardBg)
+                    .border(BorderStroke(1.dp, BorderHairline), RoundedCornerShape(24.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "⬡",
+                    fontSize = 38.sp,
+                    color = AppleBlue
+                )
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            CircularProgressIndicator(
+                color = AppleBlue,
+                trackColor = SegmentedBg,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(36.dp)
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            Text(
+                text = title,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                color = TextSecondary,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
 
