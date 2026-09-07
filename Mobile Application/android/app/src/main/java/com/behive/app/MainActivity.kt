@@ -887,22 +887,17 @@ private fun HiveDetailScreen(
                         liveSpeedMultiplier = speed
                         liveDisplayTime = dTime
 
-                        // Critical flash overlay: trigger when backend says alert_flash=true
-                        // OR when status first becomes Critical/Emergency
-                        val nowCritical = st == "Critical" || st == "Emergency" || temp >= 38.0
-                        if ((alertFlash || nowCritical) && !firedAlertKeys.contains("flash_shown")) {
-                            firedAlertKeys.add("flash_shown")
+                        // Red Alert Flash overlay: triggers on trigger-red-alert (alertFlash=true)
+                        // OR when status reaches full Emergency (temp > 40.0)
+                        val isEmergency = alertFlash || st == "Emergency" || temp > 40.0
+                        if (isEmergency && !firedAlertKeys.contains("red_alert_flash_shown")) {
+                            firedAlertKeys.add("red_alert_flash_shown")
                             criticalFlashTemp = String.format("%.1f°C", temp)
-                            criticalFlashMessage = when {
-                                st == "Emergency" || temp > 40.0 ->
-                                    "EMERGENCY — Hive Overheating!\nBrood temperature exceeded 40°C.\nImmediate inspection required."
-                                else ->
-                                    "CRITICAL — Heat Stress Alert!\nBrood temperature at $criticalFlashTemp.\nInspect ventilation immediately."
-                            }
+                            criticalFlashMessage = "🚨 EMERGENCY — HIVE OVERHEATING!\nBrood temperature reached $criticalFlashTemp.\nImmediate intervention required to save the colony."
                             showCriticalFlash = true
-                            // Auto-dismiss after 8 seconds
+                            // Auto-dismiss after 10 seconds
                             screenScope.launch {
-                                delay(8000)
+                                delay(10000)
                                 showCriticalFlash = false
                             }
                         }

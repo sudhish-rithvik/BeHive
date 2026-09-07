@@ -123,7 +123,15 @@ def cmd_trigger_critical(args):
     url = f"{args.url}/api/demo/trigger-critical"
     payload = {"node_id": args.node}
     res = send_request(url, method="POST", data=payload, api_key=args.key)
-    print(f"\n[OK] {res.get('message', 'Triggered critical pre-alert phase.')}")
+    print(f"\n[OK] {res.get('message', 'Triggered critical warning phase.')}")
+    print_status_card(res.get("current_state", {}), res.get("session", {}))
+
+
+def cmd_trigger_red_alert(args):
+    url = f"{args.url}/api/demo/trigger-red-alert"
+    payload = {"node_id": args.node}
+    res = send_request(url, method="POST", data=payload, api_key=args.key)
+    print(f"\n[ALERT] {res.get('message', 'Emergency Red Alert Triggered!')}")
     print_status_card(res.get("current_state", {}), res.get("session", {}))
 
 
@@ -162,8 +170,12 @@ def main():
     p_heat.set_defaults(func=cmd_heat)
 
     # trigger-critical
-    p_crit = subparsers.add_parser("trigger-critical", help="Fast-forward to 15 sim mins before target (critical state)")
+    p_crit = subparsers.add_parser("trigger-critical", help="Trigger Critical Warning (38.8°C / Critical status without red flash)")
     p_crit.set_defaults(func=cmd_trigger_critical)
+
+    # trigger-red-alert
+    p_red = subparsers.add_parser("trigger-red-alert", help="Trigger Emergency Red Alert (>40.5°C with pulsating RED SCREEN FLASH)")
+    p_red.set_defaults(func=cmd_trigger_red_alert)
 
     # status
     p_status = subparsers.add_parser("status", help="Get current simulation status")

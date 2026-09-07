@@ -1,7 +1,7 @@
 import json
 import math
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from .database import (
@@ -16,14 +16,14 @@ DEFAULT_TARGET_TEMP = 42.0
 def parse_iso_or_sql_time(ts_val) -> datetime:
     if isinstance(ts_val, datetime):
         if ts_val.tzinfo is not None:
-            return ts_val.astimezone().replace(tzinfo=None)
+            return ts_val.astimezone(timezone.utc).replace(tzinfo=None)
         return ts_val
     if not ts_val:
         return datetime.utcnow()
     try:
         dt = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
         if dt.tzinfo is not None:
-            return dt.astimezone().replace(tzinfo=None)
+            return dt.astimezone(timezone.utc).replace(tzinfo=None)
         return dt
     except ValueError:
         return datetime.strptime(str(ts_val)[:19], "%Y-%m-%d %H:%M:%S")
@@ -238,12 +238,12 @@ class DemoSimulationEngine:
     @staticmethod
     def trigger_critical(node_id: str = "BEHIVE-001") -> dict:
         """
-        INSTANT CRITICAL TRIGGER:
-        1. Overwrites ALL past telemetry for this session with a realistic heat ramp
+        CRITICAL WARNING TRIGGER (No screen flash):
+        1. Overwrites ALL past telemetry for this session with a heat escalation ramp
            (Normal → Warning → Critical), so history immediately shows the escalation.
-        2. Sets current state to critical phase (38.8°C, ai_score=0.85).
-        3. Fires Warning + Critical alerts immediately (clearing dedup guard).
-        4. Returns alert_flash=True so the mobile app knows to flash the screen red.
+        2. Sets current state to Critical warning phase (38.8°C, ai_score=0.78, status=Critical).
+        3. Fires Warning + Critical alerts.
+        4. Does NOT trigger red flash overlay (alert_flash=False).
         """
         sess = DemoSimulationEngine.get_or_create_active_session(node_id)
         session_id = sess["session_id"]
@@ -255,8 +255,6 @@ class DemoSimulationEngine:
         now_str = format_db_time(now)
         now_hour = now.replace(minute=0, second=0, microsecond=0)
 
-        # --- Step 1: Set session to critical heat scenario ---
-        # Back-date start so sim is at 85% of duration (deep critical zone)
         crit_lead_sec = min(900.0, duration * 0.15)
         target_sim_elapsed = max(0.0, duration - crit_lead_sec)
         real_seconds_ago = target_sim_elapsed / speed
@@ -265,34 +263,27 @@ class DemoSimulationEngine:
 
         p = single_p()
 
-        # --- Step 2: Rewrite all historical telemetry with a heat ramp ---
-        # Build 24 hours of readings that show a realistic normal→warning→critical escalation.
-        # The final hour is at critical level (~38.8°C), hours before escalate gradually.
         rewritten_readings = []
         for i in range(24):
-            # i=0 is 23h ago (normal), i=23 is current hour (critical)
-            progress = i / 23.0  # 0.0 at start, 1.0 now
+            progress = i / 23.0
             dt = now_hour - timedelta(hours=23 - i)
             h = dt.hour
 
             if progress < 0.55:
-                # Normal zone (0–55% of timeline): 34.5–35.5 °C
                 base = 35.0 + 0.38 * math.sin(2 * math.pi * (h - 6) / 24)
                 brood = round(base + progress * 1.5, 1)
                 brood = max(34.4, min(35.9, brood))
                 ai = round(0.10 + progress * 0.15, 2)
                 status = "Normal"
             elif progress < 0.75:
-                # Warning zone (55–75%): 36.0–37.8 °C
                 frac = (progress - 0.55) / 0.20
                 brood = round(36.0 + frac * 1.8, 1)
                 ai = round(0.38 + frac * 0.22, 2)
                 status = "Warning"
             else:
-                # Critical zone (75–100%): 37.8–38.9 °C
                 frac = (progress - 0.75) / 0.25
-                brood = round(37.8 + frac * 1.1, 1)
-                ai = round(0.62 + frac * 0.25, 2)
+                brood = round(37.8 + frac * 1.0, 1)
+                ai = round(0.62 + frac * 0.23, 2)
                 status = "Critical"
 
             humid = round(66.0 - 3.2 * math.sin(2 * math.pi * (h - 6) / 24) + progress * 4.0, 1)
@@ -308,12 +299,10 @@ class DemoSimulationEngine:
                 brood, humid, ambient, round(ai, 2), press, gas, status, "demo"
             ))
 
-        # --- Step 3: Persist all changes atomically ---
         critical_temp = 38.8
         critical_ai = round(rewritten_readings[-1][7], 2)
 
         with get_db() as (conn, cur):
-            # Update session to heat mode from artificial start
             cur.execute(
                 f"UPDATE demo_sessions SET "
                 f"scenario_mode = 'heat', scenario_start_at = {p}, "
@@ -321,11 +310,10 @@ class DemoSimulationEngine:
                 f"alerts_fired = {p}, last_sample_at = {p} "
                 f"WHERE session_id = {p}",
                 (start_str, duration, target_temp,
-                 json.dumps(["warning_threshold"]),  # dedup: allow critical to fire fresh
+                 json.dumps(["warning_threshold", "critical_threshold"]),
                  now_str, session_id)
             )
 
-            # Delete old telemetry, rewrite with ramp
             cur.execute(
                 f"DELETE FROM telemetry_hourly WHERE session_id = {p} AND source = 'demo'",
                 [session_id]
@@ -343,24 +331,23 @@ class DemoSimulationEngine:
             else:
                 cur.executemany(insert_sql, rewritten_readings)
 
-            # Update last_persisted_hourly_at to current hour so catch_up doesn't re-add stale rows
             cur.execute(
                 f"UPDATE demo_sessions SET last_persisted_hourly_at = {p} WHERE session_id = {p}",
                 (format_db_time(now_hour), session_id)
             )
 
-            # Fire Warning + Critical alerts immediately
             warn_id = f"evt-{session_id[:6]}-warn"
             crit_id = f"evt-{session_id[:6]}-crit"
             cur.execute(
                 f"DELETE FROM alerts WHERE id IN ({p}, {p})",
                 (warn_id, crit_id)
             )
-            insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
+            if USE_POSTGRES:
+                insert_alert = f"INSERT INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)}) ON CONFLICT (id) DO NOTHING"
+            else:
+                insert_alert = f"INSERT OR IGNORE INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)})"
             cur.executemany(
-                f"{insert_alert} INTO alerts "
-                f"(id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) "
-                f"VALUES ({placeholders(10)})",
+                insert_alert,
                 [
                     (
                         warn_id, session_id, node_id, "Warning",
@@ -377,7 +364,6 @@ class DemoSimulationEngine:
                 ]
             )
 
-            # Update nodes table to reflect critical state
             insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
             conflict_node = (
                 "ON CONFLICT (node_id) DO UPDATE SET "
@@ -392,6 +378,169 @@ class DemoSimulationEngine:
                 f"VALUES ({placeholders(11)}) {conflict_node}",
                 (
                     node_id, "Main Hive", "Critical", critical_temp, critical_ai,
+                    87, 3910, -82, 9.2, now_str, "Connected via LoRa Gateway (Demo)"
+                )
+            )
+
+            conn.commit()
+            cur.execute(f"SELECT * FROM demo_sessions WHERE session_id = {p}", [session_id])
+            updated_sess = as_dict(cur.fetchone())
+
+        updated_sess["alert_flash"] = False
+        return updated_sess
+
+    @staticmethod
+    def trigger_red_alert(node_id: str = "BEHIVE-001") -> dict:
+        """
+        RED ALERT TRIGGER (Flashes screen red):
+        1. Overwrites ALL past telemetry for this session with a severe heat spike
+           leading directly into Emergency levels (>40.5°C).
+        2. Sets current state to Emergency phase (40.8°C, ai_score=0.96, status=Emergency).
+        3. Fires Warning, Critical, and Emergency alerts immediately.
+        4. Flags alert_flash=True to trigger the pulsating red screen flash in the app.
+        """
+        sess = DemoSimulationEngine.get_or_create_active_session(node_id)
+        session_id = sess["session_id"]
+        target_temp = 42.0
+        duration = float(sess.get("duration_seconds") or DEFAULT_HEAT_DURATION_SECONDS)
+        speed = max(0.001, float(sess.get("speed_multiplier") or 1.0))
+
+        now = datetime.utcnow()
+        now_str = format_db_time(now)
+        now_hour = now.replace(minute=0, second=0, microsecond=0)
+
+        # Back-date so elapsed time is at 100% (target reached)
+        real_seconds_ago = duration / speed
+        artificial_start = now - timedelta(seconds=real_seconds_ago)
+        start_str = format_db_time(artificial_start)
+
+        p = single_p()
+
+        rewritten_readings = []
+        for i in range(24):
+            progress = i / 23.0
+            dt = now_hour - timedelta(hours=23 - i)
+            h = dt.hour
+
+            if progress < 0.45:
+                base = 35.0 + 0.38 * math.sin(2 * math.pi * (h - 6) / 24)
+                brood = round(base + progress * 1.5, 1)
+                ai = round(0.10 + progress * 0.15, 2)
+                status = "Normal"
+            elif progress < 0.70:
+                frac = (progress - 0.45) / 0.25
+                brood = round(36.0 + frac * 2.0, 1)
+                ai = round(0.38 + frac * 0.25, 2)
+                status = "Warning"
+            elif progress < 0.90:
+                frac = (progress - 0.70) / 0.20
+                brood = round(38.0 + frac * 2.0, 1)
+                ai = round(0.65 + frac * 0.22, 2)
+                status = "Critical"
+            else:
+                frac = (progress - 0.90) / 0.10
+                brood = round(40.0 + frac * 0.8, 1)
+                ai = round(0.88 + frac * 0.10, 2)
+                status = "Emergency"
+
+            humid = round(max(50.0, 65.0 - progress * 14.0), 1)
+            ambient = round(28.0 + progress * 7.0, 1)
+            press = round(1011.0 - progress * 4.0, 1)
+            gas = round(max(20.0, 42.0 - progress * 18.0), 1)
+
+            ts_val = format_db_time(dt)
+            display_time = dt.strftime("%b %d, %H:00")
+            rewritten_readings.append((
+                session_id, node_id, ts_val, display_time,
+                brood, humid, ambient, round(ai, 2), press, gas, status, "demo"
+            ))
+
+        emergency_temp = 40.8
+        emergency_ai = 0.96
+
+        with get_db() as (conn, cur):
+            cur.execute(
+                f"UPDATE demo_sessions SET "
+                f"scenario_mode = 'heat', scenario_start_at = {p}, "
+                f"duration_seconds = {p}, target_temp = {p}, phase = 'emergency', "
+                f"alerts_fired = {p}, last_sample_at = {p} "
+                f"WHERE session_id = {p}",
+                (start_str, duration, target_temp,
+                 json.dumps(["warning_threshold", "critical_threshold", "emergency_threshold"]),
+                 now_str, session_id)
+            )
+
+            cur.execute(
+                f"DELETE FROM telemetry_hourly WHERE session_id = {p} AND source = 'demo'",
+                [session_id]
+            )
+
+            insert_sql = (
+                f"INSERT INTO telemetry_hourly "
+                f"(session_id, node_id, timestamp_utc, display_time, brood_temp, humidity, "
+                f"ambient_temp, ai_score, pressure, gas_resistance, status, source) "
+                f"VALUES ({placeholders(12)})"
+            )
+            if USE_POSTGRES:
+                import psycopg2.extras
+                psycopg2.extras.execute_batch(cur, insert_sql, rewritten_readings, page_size=200)
+            else:
+                cur.executemany(insert_sql, rewritten_readings)
+
+            cur.execute(
+                f"UPDATE demo_sessions SET last_persisted_hourly_at = {p} WHERE session_id = {p}",
+                (format_db_time(now_hour), session_id)
+            )
+
+            warn_id = f"evt-{session_id[:6]}-warn"
+            crit_id = f"evt-{session_id[:6]}-crit"
+            emerg_id = f"evt-{session_id[:6]}-emerg"
+            cur.execute(
+                f"DELETE FROM alerts WHERE id IN ({p}, {p}, {p})",
+                (warn_id, crit_id, emerg_id)
+            )
+            if USE_POSTGRES:
+                insert_alert = f"INSERT INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)}) ON CONFLICT (id) DO NOTHING"
+            else:
+                insert_alert = f"INSERT OR IGNORE INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)})"
+            cur.executemany(
+                insert_alert,
+                [
+                    (
+                        warn_id, session_id, node_id, "Warning",
+                        "Heat Stress Warning",
+                        f"37.2°C • AI Score 0.52 • Hive temperature entered warning range. Inspect hive ventilation.",
+                        format_db_time(now - timedelta(hours=1)), 0, "", "demo"
+                    ),
+                    (
+                        crit_id, session_id, node_id, "Critical",
+                        "Critical Hive Temperature",
+                        f"38.8°C • AI Score 0.78 • Hive temperature reached critical range.",
+                        format_db_time(now - timedelta(minutes=20)), 0, "", "demo"
+                    ),
+                    (
+                        emerg_id, session_id, node_id, "Emergency",
+                        "🚨 EMERGENCY: Hive Overheating — Immediate Inspection Required",
+                        f"{emergency_temp}°C • AI Score {emergency_ai} • Brood temperature exceeded 40°C. Imminent colony collapse danger.",
+                        now_str, 0, "", "demo"
+                    )
+                ]
+            )
+
+            insert_node = "INSERT" if USE_POSTGRES else "INSERT OR REPLACE"
+            conflict_node = (
+                "ON CONFLICT (node_id) DO UPDATE SET "
+                "overall_status = EXCLUDED.overall_status, brood_temp = EXCLUDED.brood_temp, "
+                "ai_score = EXCLUDED.ai_score, last_updated = EXCLUDED.last_updated"
+                if USE_POSTGRES else ""
+            )
+            cur.execute(
+                f"{insert_node} INTO nodes "
+                f"(node_id, name, overall_status, brood_temp, ai_score, battery_pct, battery_mv, "
+                f"signal_dbm, snr_db, last_updated, connection_status) "
+                f"VALUES ({placeholders(11)}) {conflict_node}",
+                (
+                    node_id, "Main Hive", "Emergency", emergency_temp, emergency_ai,
                     87, 3910, -82, 9.2, now_str, "Connected via LoRa Gateway (Demo)"
                 )
             )
@@ -677,13 +826,11 @@ class DemoSimulationEngine:
                     ))
 
             if new_alerts:
-                insert_alert = "INSERT" if USE_POSTGRES else "INSERT OR IGNORE"
-                cur.executemany(
-                    f"{insert_alert} INTO alerts "
-                    f"(id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) "
-                    f"VALUES ({placeholders(10)})",
-                    new_alerts
-                )
+                if USE_POSTGRES:
+                    insert_alert = f"INSERT INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)}) ON CONFLICT (id) DO NOTHING"
+                else:
+                    insert_alert = f"INSERT OR IGNORE INTO alerts (id, session_id, node_id, severity, title, detail, timestamp_utc, is_acknowledged, operator_note, source) VALUES ({placeholders(10)})"
+                cur.executemany(insert_alert, new_alerts)
 
             # Update session with fired alerts list and phase
             cur.execute(

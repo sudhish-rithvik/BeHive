@@ -106,13 +106,27 @@ def heat_scenario(req: DemoHeatRequest = DemoHeatRequest()):
 
 @router.post("/api/demo/trigger-critical", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
 def trigger_critical_scenario(req: DemoNodeRequest = DemoNodeRequest()):
-    """Instantly rewrites all telemetry history to a heat ramp and sets state to critical. Returns alert_flash=True."""
+    """Instantly rewrites telemetry history to heat ramp and sets state to Critical warning. (No screen flash)"""
     node_id = req.node_id or "BEHIVE-001"
     session = DemoSimulationEngine.trigger_critical(node_id=node_id)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     return {
         "status": "success",
-        "message": "Instantly triggered critical phase — all historical data rewritten as heat ramp",
+        "message": "Instantly triggered critical warning phase — telemetry updated to critical ramp",
+        "alert_flash": False,
+        "session": session,
+        "current_state": state
+    }
+
+@router.post("/api/demo/trigger-red-alert", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
+def trigger_red_alert_scenario(req: DemoNodeRequest = DemoNodeRequest()):
+    """Instantly triggers RED ALERT: temperature >40.5°C, Emergency status, and full red flashing screen."""
+    node_id = req.node_id or "BEHIVE-001"
+    session = DemoSimulationEngine.trigger_red_alert(node_id=node_id)
+    state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
+    return {
+        "status": "success",
+        "message": "EMERGENCY RED ALERT TRIGGERED: Brood temp >40°C, screen flashing red",
         "alert_flash": True,
         "session": session,
         "current_state": state
@@ -120,11 +134,11 @@ def trigger_critical_scenario(req: DemoNodeRequest = DemoNodeRequest()):
 
 @router.get("/api/demo/status", dependencies=[Depends(require_api_key), Depends(verify_demo_enabled)])
 def get_demo_status(node_id: str = Query("BEHIVE-001")):
-    """Get active demo session status. Returns alert_flash=True if a new critical/emergency alert fired this cycle."""
+    """Get active demo session status. Returns alert_flash=True only when an Emergency alert is active or session has alert_flash."""
     session = DemoSimulationEngine.get_or_create_active_session(node_id=node_id)
     state = DemoSimulationEngine.catch_up_simulation(node_id=node_id)
     new_alerts = state.get("new_alerts", []) if state else []
-    alert_flash = any(a.get("severity") in ("Critical", "Emergency") for a in new_alerts)
+    alert_flash = any(a.get("severity") == "Emergency" for a in new_alerts) or (session.get("phase") == "emergency")
     return {
         "session": session,
         "current_state": state,
