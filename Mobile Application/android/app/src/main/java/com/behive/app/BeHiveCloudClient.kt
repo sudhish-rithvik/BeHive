@@ -85,28 +85,39 @@ object BeHiveCloudClient {
     private fun get(path: String): JSONObject = JSONObject(rawGet(path))
 
     private fun rawGet(path: String): String {
-        val conn = open(path, "GET")
         return try {
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+            val conn = open(path, "GET")
+            try {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("BeHiveCloudClient", "GET $path failed: ${e.message}", e)
+            throw e
         }
     }
 
     private fun post(path: String, body: String): JSONObject {
-        val conn = open(path, "POST")
         return try {
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.outputStream.bufferedWriter().use { it.write(body) }
-            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
+            val conn = open(path, "POST")
+            try {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.bufferedWriter().use { it.write(body) }
+                JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("BeHiveCloudClient", "POST $path failed: ${e.message}", e)
+            throw e
         }
     }
 
     private fun open(path: String, method: String): HttpURLConnection {
-        val url = URL(CloudConfig.effectiveUrl + path)
+        val fullUrl = CloudConfig.effectiveUrl + path
+        val url = URL(fullUrl)
         return (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 20000

@@ -21,6 +21,23 @@ import json
 import argparse
 import urllib.request
 import urllib.error
+from pathlib import Path
+
+def _load_env_fallback():
+    for p in [Path(__file__).resolve().parent / ".env", Path.cwd() / "Backend" / ".env", Path.cwd() / ".env"]:
+        if p.is_file():
+            try:
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k, v = k.strip(), v.strip().strip("'\"")
+                        if k not in os.environ:
+                            os.environ[k] = v
+            except Exception:
+                pass
+
+_load_env_fallback()
 
 DEFAULT_API_URL = os.getenv("BEHIVE_API_URL", "http://localhost:8000").rstrip("/")
 DEFAULT_API_KEY = os.getenv("BEHIVE_API_KEY", "")
