@@ -12,4 +12,12 @@ services:
       - key: PYTHON_VERSION
         value: "3.11.0"
       - key: DATABASE_URL
-        sync: false
+        sync: false   # set manually in Render dashboard (contains credentials)
+      - key: BEHIVE_API_KEY
+        sync: false   # set manually in Render dashboard
+      - key: DEMO_CONTROLS_ENABLED
+        value: "true"
+      - key: DEMO_LOGIN_EMAIL
+        value: "beekeeper@behive.io"
+      - key: DEMO_LOGIN_PASSWORD
+        sync: false   # set manually in Render dashboard
