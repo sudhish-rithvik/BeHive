@@ -44,9 +44,25 @@ This guide walks through setting up each isolated component of the BeHive monore
    adb shell am start -n "com.behive.app/.MainActivity"
    ```
 
-### Option B: Cloud Deployment (Render / Hosted)
-- Configure `BEHIVE_API_URL=https://your-backend.onrender.com/` and `BEHIVE_DEMO_API_KEY=...` in `local.properties`.
-- The app connects over HTTPS to your cloud backend.
+### Option B: Wireless via Render Cloud (No USB Required) ✅
+- The backend is deployed at **https://behive.onrender.com**
+- Configure `local.properties` (not committed to git):
+  ```properties
+  BEHIVE_API_URL=https\://behive.onrender.com
+  BEHIVE_DEMO_API_KEY=Os8F4Z82NGRKJEuoWI4cMUFbfQJH2FXZIg8xp1rXnf8
+  ```
+- Rebuild and install the app (see Section 3 below).
+- The phone connects over WiFi/mobile data — no cable, no ADB needed.
+- Run demo commands from laptop (pointing at Render):
+  ```powershell
+  $env:BEHIVE_API_URL="https://behive.onrender.com"
+  $env:BEHIVE_API_KEY="Os8F4Z82NGRKJEuoWI4cMUFbfQJH2FXZIg8xp1rXnf8"
+  python .\Backend\behive_demo.py status
+  python .\Backend\behive_demo.py reset
+  python .\Backend\behive_demo.py heat --duration 2h --target 42 --speed 120
+  python .\Backend\behive_demo.py trigger-critical
+  python .\Backend\behive_demo.py trigger-red-alert
+  ```
 
 ---
 
